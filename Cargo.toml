@@ -9,4 +9,6 @@ readme = "README.md"
 publish = false
 
 [dependencies]
+pollster = "1.0.3"
+wgpu = "31"
 winit = "0.30"

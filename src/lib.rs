@@ -1,16 +1,23 @@
 //! Loadout Lab Engine: a small 3D engine for single-player card games.
 
+mod renderer;
+
+use std::sync::Arc;
+
+use renderer::Renderer;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowId};
 
-/// The state of the engine. It holds the window once it is open.
+/// The state of the engine. It holds the window and the renderer once they exist.
 #[derive(Default)]
 struct App {
     /// The game window; `None` until winit tells me the app is ready.
-    window: Option<Window>,
+    window: Option<Arc<Window>>,
+    /// Draws into the window; created together with the window.
+    renderer: Option<Renderer>,
 }
 
 impl ApplicationHandler for App {
@@ -20,9 +27,18 @@ impl ApplicationHandler for App {
             let attributes = Window::default_attributes()
                 .with_title("Loadout Lab Engine")
                 .with_inner_size(LogicalSize::new(1280.0, 720.0));
-            let window = event_loop
-                .create_window(attributes)
-                .expect("could not create the window");
+            // Arc: the window is shared by the app and the renderer.
+            let window = Arc::new(
+                event_loop
+                    .create_window(attributes)
+                    .expect("could not create the window"),
+            );
+            self.renderer = Some(Renderer::new(
+                window.clone(),
+                event_loop.owned_display_handle(),
+            ));
+            // Ask for the first frame; every frame then asks for the next one.
+            window.request_redraw();
             self.window = Some(window);
         }
     }
@@ -32,8 +48,21 @@ impl ApplicationHandler for App {
         match event {
             // The player clicked the X: stop the engine.
             WindowEvent::CloseRequested => event_loop.exit(),
-            // The window wants a new picture; drawing comes in step 2.
-            WindowEvent::RedrawRequested => {}
+            // The window got a new size: the renderer must follow.
+            WindowEvent::Resized(size) => {
+                if let Some(renderer) = &mut self.renderer {
+                    renderer.resize(size.width, size.height);
+                }
+            }
+            // Time for a new frame: draw it, then ask for the next one (the frame loop).
+            WindowEvent::RedrawRequested => {
+                if let Some(renderer) = &mut self.renderer {
+                    renderer.render();
+                }
+                if let Some(window) = &self.window {
+                    window.request_redraw();
+                }
+            }
             // All other events are ignored for now.
             _ => {}
         }
