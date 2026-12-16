@@ -1,0 +1,12 @@
+[package]
+name = "loadoutlab-engine"
+version = "0.1.0"
+edition = "2024"
+description = "A small 3D engine for single-player card games"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/ShinlchiKudo/loadoutlab-engine"
+readme = "README.md"
+publish = false
+
+[dependencies]
+winit = "0.30"
