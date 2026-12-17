@@ -18,6 +18,9 @@ pub struct Renderer {
 
     /// Size and pixel format of the surface; changed when the window is resized.
     config: wgpu::SurfaceConfiguration,
+
+    /// The recipe for drawing the triangle: which shader, which output format.
+    pipeline: wgpu::RenderPipeline,
 }
 
 impl Renderer {
@@ -44,11 +47,13 @@ impl Renderer {
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .expect("the surface does not fit this graphics card");
         surface.configure(&device, &config);
+        let pipeline = create_triangle_pipeline(&device, config.format);
         Self {
             surface,
             device,
             queue,
             config,
+            pipeline,
         }
     }
 
@@ -63,7 +68,7 @@ impl Renderer {
         self.surface.configure(&self.device, &self.config);
     }
 
-    /// Draws one frame: for now it only fills the window with table green.
+    /// Draws one frame: fills the window with table green and draws the triangle.
     pub fn render(&mut self) {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
@@ -84,8 +89,8 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         // The render pass lives in its own block, so it ends before encoder.finish().
         {
-            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("clear"),
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("main"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
                     depth_slice: None,
@@ -102,8 +107,56 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
+            pass.set_pipeline(&self.pipeline);
+            // 3 corners (vertex_index 0..3), 1 copy of the triangle.
+            pass.draw(0..3, 0..1);
         }
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
     }
+}
+
+/// Builds the render pipeline for the triangle: loads the shader and says how to draw.
+fn create_triangle_pipeline(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    // include_wgsl! puts the shader file into the program when it is compiled.
+    let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/triangle.wgsl"));
+    // The layout lists the data the shader reads (bind groups); the triangle needs none yet.
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("triangle layout"),
+        bind_group_layouts: &[],
+        immediate_size: 0,
+    });
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("triangle"),
+        layout: Some(&layout),
+        // The vertex shader places the corners; no vertex buffers yet.
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        // Every 3 corners make one triangle; the default does exactly that.
+        primitive: wgpu::PrimitiveState::default(),
+        // No depth yet; that comes in step 2d.
+        depth_stencil: None,
+        // One sample per pixel, no smoothing of the edges.
+        multisample: wgpu::MultisampleState::default(),
+        // The fragment shader colors the pixels and writes into the surface's format.
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_main"),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend: Some(wgpu::BlendState::REPLACE),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
 }
