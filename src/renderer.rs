@@ -5,6 +5,8 @@ use std::sync::Arc;
 use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
 
+use crate::mesh::{Mesh, Vertex};
+
 /// Everything needed to draw into the window.
 pub struct Renderer {
     /// The part of the window wgpu draws into.
@@ -19,8 +21,11 @@ pub struct Renderer {
     /// Size and pixel format of the surface; changed when the window is resized.
     config: wgpu::SurfaceConfiguration,
 
-    /// The recipe for drawing the triangle: which shader, which output format.
+    /// The recipe for drawing meshes: which shader, which corner layout, which output format.
     pipeline: wgpu::RenderPipeline,
+
+    /// The card: for now a white rectangle in the middle of the window.
+    card: Mesh,
 }
 
 impl Renderer {
@@ -47,13 +52,16 @@ impl Renderer {
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .expect("the surface does not fit this graphics card");
         surface.configure(&device, &config);
-        let pipeline = create_triangle_pipeline(&device, config.format);
+        let pipeline = create_mesh_pipeline(&device, config.format);
+        // A playing card is 63 × 88 mm; for now ten times that, so it fills the screen nicely.
+        let card = Mesh::rectangle(&device, "card", 0.63, 0.88, [0.95, 0.95, 0.9]);
         Self {
             surface,
             device,
             queue,
             config,
             pipeline,
+            card,
         }
     }
 
@@ -68,7 +76,7 @@ impl Renderer {
         self.surface.configure(&self.device, &self.config);
     }
 
-    /// Draws one frame: fills the window with table green and draws the triangle.
+    /// Draws one frame: fills the window with table green and draws a card.
     pub fn render(&mut self) {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
@@ -108,36 +116,35 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_pipeline(&self.pipeline);
-            // 3 corners (vertex_index 0..3), 1 copy of the triangle.
-            pass.draw(0..3, 0..1);
+            self.card.draw(&mut pass);
         }
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
     }
 }
 
-/// Builds the render pipeline for the triangle: loads the shader and says how to draw.
-fn create_triangle_pipeline(
+/// Builds the render pipeline for the meshes: loads the shader and says how to draw.
+fn create_mesh_pipeline(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
 ) -> wgpu::RenderPipeline {
     // include_wgsl! puts the shader file into the program when it is compiled.
-    let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/triangle.wgsl"));
-    // The layout lists the data the shader reads (bind groups); the triangle needs none yet.
+    let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/mesh.wgsl"));
+    // The layout lists the data the shader reads (bind groups); meshes need none yet.
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("triangle layout"),
+        label: Some("mesh layout"),
         bind_group_layouts: &[],
         immediate_size: 0,
     });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("triangle"),
+        label: Some("mesh"),
         layout: Some(&layout),
-        // The vertex shader places the corners; no vertex buffers yet.
+        // The vertex shader reads the corners from one vertex buffer of `Vertex`.
         vertex: wgpu::VertexState {
             module: &shader,
             entry_point: Some("vs_main"),
             compilation_options: Default::default(),
-            buffers: &[],
+            buffers: &[Some(Vertex::layout())], // new in wgpu 31
         },
         // Every 3 corners make one triangle; the default does exactly that.
         primitive: wgpu::PrimitiveState::default(),

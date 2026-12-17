@@ -1,5 +1,6 @@
 //! Loadout Lab Engine: a small 3D engine for single-player card games.
 
+mod mesh;
 mod renderer;
 
 use std::sync::Arc;

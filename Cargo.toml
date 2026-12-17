@@ -9,6 +9,7 @@ readme = "README.md"
 publish = false
 
 [dependencies]
+bytemuck = { version = "1.25.2", features = ["derive"] }
 pollster = "1.0.3"
 wgpu = "31"
 winit = "0.30"
