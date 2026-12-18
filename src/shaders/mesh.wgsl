@@ -5,6 +5,10 @@
 @group(0) @binding(0)
 var<uniform> view_projection: mat4x4<f32>;
 
+// The object's transform (see `Object` in object.rs): moves the corner from the middle
+// of the table to the object's place. It comes with every draw call, as an immediate.
+var<immediate> transform: mat4x4<f32>;
+
 // One corner as it comes from the vertex buffer (see `Vertex` in mesh.rs).
 struct VertexInput {
     // Where the corner is (x, y, z).
@@ -25,8 +29,9 @@ struct VertexOutput {
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    // w = 1 marks a point; the camera's matrix adds the perspective.
-    out.position = view_projection * vec4<f32>(in.position, 1.0);
+    // Read from right to left: the transform puts the corner at the object's place,
+    // then the camera's matrix puts it on the screen. w = 1 marks a point.
+    out.position = view_projection * transform * vec4<f32>(in.position, 1.0);
     out.color = in.color;
     return out;
 }

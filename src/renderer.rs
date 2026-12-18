@@ -2,12 +2,20 @@
 
 use std::sync::Arc;
 
+use glam::{Mat4, Vec3};
 use wgpu::util::DeviceExt;
 use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
 
 use crate::camera::Camera;
 use crate::mesh::{Mesh, Vertex};
+use crate::object::Object;
+
+/// The pixel format of the depth buffer: one 32-bit float per pixel.
+const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+/// Bytes of immediates per draw call: the object's transform, one 4 × 4 matrix.
+const IMMEDIATE_SIZE: u32 = std::mem::size_of::<Mat4>() as u32;
 
 /// Everything needed to draw into the window.
 pub struct Renderer {
@@ -23,6 +31,9 @@ pub struct Renderer {
     /// Size and pixel format of the surface; changed when the window is resized.
     config: wgpu::SurfaceConfiguration,
 
+    /// The depth buffer: for every pixel, how far away the nearest thing drawn so far is.
+    depth_view: wgpu::TextureView,
+
     /// The fixed camera at the player's seat.
     camera: Camera,
 
@@ -35,11 +46,11 @@ pub struct Renderer {
     /// The recipe for drawing meshes: which shader, which corner layout, which output format.
     pipeline: wgpu::RenderPipeline,
 
-    /// The table top: a green rectangle, for now.
-    table: Mesh,
+    /// The table top: a green rectangle in the middle, for now.
+    table: Object,
 
-    /// The card: for now a white rectangle in the middle of the table.
-    card: Mesh,
+    /// The card: a white rectangle at the player's spot, for now.
+    card: Object,
 }
 
 impl Renderer {
@@ -58,27 +69,42 @@ impl Renderer {
             ..Default::default()
         }))
         .expect("no graphics card found");
-        let (device, queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-                .expect("could not open the graphics card");
+        // Immediates must be switched on: room for one transform per draw call.
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: wgpu::Features::IMMEDIATES,
+            required_limits: wgpu::Limits {
+                max_immediate_size: IMMEDIATE_SIZE,
+                ..Default::default()
+            },
+            ..Default::default()
+        }))
+        .expect("could not open the graphics card");
         // The default config uses VSync, so a frame waits for the screen's refresh.
         let config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .expect("the surface does not fit this graphics card");
         surface.configure(&device, &config);
+        let depth_view = create_depth_view(&device, config.width, config.height);
         let camera = Camera::new(config.width, config.height);
         let (camera_buffer, camera_layout, camera_bind_group) =
             create_camera_binding(&device, &camera);
         let pipeline = create_mesh_pipeline(&device, config.format, &camera_layout);
-        // The table top: 1.6 × 0.9 m, in table green.
-        let table = Mesh::rectangle(&device, "table", 1.6, 0.9, [0.05, 0.3, 0.15]);
-        // A playing card: 63 × 88 mm.
-        let card = Mesh::rectangle(&device, "card", 0.063, 0.088, [0.95, 0.95, 0.9]);
+        // The table top: 1.6 × 0.9 m, in table green; it stays in the middle (no move).
+        let table = Object {
+            mesh: Mesh::rectangle(&device, "table", 1.6, 0.9, [0.05, 0.3, 0.15]),
+            transform: Mat4::IDENTITY,
+        };
+        // A playing card: 63 × 88 mm, 20 cm towards the player, 1 mm above the table.
+        let card = Object {
+            mesh: Mesh::rectangle(&device, "card", 0.063, 0.088, [0.95, 0.95, 0.9]),
+            transform: Mat4::from_translation(Vec3::new(0.0, 0.001, 0.2)),
+        };
         Self {
             surface,
             device,
             queue,
             config,
+            depth_view,
             camera,
             camera_buffer,
             camera_bind_group,
@@ -97,6 +123,8 @@ impl Renderer {
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
+        // The depth buffer must be exactly as big as the window.
+        self.depth_view = create_depth_view(&self.device, width, height);
         // The camera follows the window's new shape, so nothing gets stretched.
         self.camera.resize(width, height);
         self.queue.write_buffer(
@@ -144,11 +172,21 @@ impl Renderer {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
+                // Every frame the depth buffer starts at 1.0, the farthest possible.
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        // The depth values aren't needed after this frame.
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
                 ..Default::default()
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
-            // No depth yet (step 2e): what is drawn last lies on top, so the card comes last.
+            // The depth buffer decides what lies on top, so the order no longer matters.
             self.table.draw(&mut pass);
             self.card.draw(&mut pass);
         }
@@ -165,11 +203,12 @@ fn create_mesh_pipeline(
 ) -> wgpu::RenderPipeline {
     // include_wgsl! puts the shader file into the program when it is compiled.
     let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/mesh.wgsl"));
-    // The layout lists the data the shader reads (bind groups): group 0 is the camera.
+    // The layout lists the data the shader reads: bind group 0 is the camera,
+    // the immediates hold the object's transform (see object.rs).
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("mesh layout"),
         bind_group_layouts: &[Some(camera_layout)],
-        immediate_size: 0,
+        immediate_size: IMMEDIATE_SIZE,
     });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("mesh"),
@@ -183,8 +222,14 @@ fn create_mesh_pipeline(
         },
         // Every 3 corners make one triangle; the default does exactly that.
         primitive: wgpu::PrimitiveState::default(),
-        // No depth yet; that comes in step 2e.
-        depth_stencil: None,
+        // Depth: a pixel is only drawn when it is nearer than what is already there.
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: DEPTH_FORMAT,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: wgpu::StencilState::default(),
+            bias: wgpu::DepthBiasState::default(),
+        }),
         // One sample per pixel, no smoothing of the edges.
         multisample: wgpu::MultisampleState::default(),
         // The fragment shader colors the pixels and writes into the surface's format.
@@ -238,4 +283,27 @@ fn create_camera_binding(
         }],
     });
     (buffer, layout, bind_group)
+}
+
+/// Creates the depth buffer for a window of the given size.
+fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("depth"),
+        // Exactly as big as the window: one depth value per pixel.
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: DEPTH_FORMAT,
+        // Only the render pass uses it.
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    // The view keeps its texture alive, so the renderer only needs to keep the view.
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
 }

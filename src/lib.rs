@@ -2,6 +2,7 @@
 
 mod camera;
 mod mesh;
+mod object;
 mod renderer;
 
 use std::sync::Arc;
