@@ -60,28 +60,29 @@ impl Mesh {
         }
     }
 
-    /// A flat rectangle around the middle, facing the viewer, in one color.
+    /// A flat rectangle lying on the table around its middle, facing up, in one color.
+    /// `width` goes from left to right (x), `length` away from the player (z).
     pub fn rectangle(
         device: &wgpu::Device,
         label: &str,
         width: f32,
-        height: f32,
+        length: f32,
         color: [f32; 3],
     ) -> Self {
         let x = width / 2.0;
-        let y = height / 2.0;
-        // A small helper: one corner at (x, y) with the rectangle's color.
-        let corner = |x: f32, y: f32| Vertex {
-            position: [x, y, 0.0],
+        let z = length / 2.0;
+        // A small helper: one corner at (x, z) on the table (y = 0) with the rectangle's color.
+        let corner = |x: f32, z: f32| Vertex {
+            position: [x, 0.0, z],
             color,
         };
         let vertices = [
-            corner(-x, -y), // 0: bottom left
-            corner(x, -y),  // 1: bottom right
-            corner(x, y),   // 2: top right
-            corner(-x, y),  // 3: top left
+            corner(-x, z),  // 0: near left (towards the player)
+            corner(x, z),   // 1: near right
+            corner(x, -z),  // 2: far right
+            corner(-x, -z), // 3: far left
         ];
-        // Two triangles, corners counter-clockwise, so the front faces the viewer.
+        // Two triangles, counter-clockwise seen from above, so the front faces up.
         let indices = [0, 1, 2, 0, 2, 3];
         Self::new(device, label, &vertices, &indices)
     }

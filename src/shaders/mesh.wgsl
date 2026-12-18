@@ -1,5 +1,9 @@
 // The shader for meshes: the corners come from a vertex buffer in Rust.
-// For now the positions go straight to the screen; the camera comes in step 2d.
+// The camera's matrix turns each corner's place at the table into a place on the screen.
+
+// The camera's matrix (see `Camera::view_projection` in camera.rs).
+@group(0) @binding(0)
+var<uniform> view_projection: mat4x4<f32>;
 
 // One corner as it comes from the vertex buffer (see `Vertex` in mesh.rs).
 struct VertexInput {
@@ -21,8 +25,8 @@ struct VertexOutput {
 @vertex
 fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
-    // w = 1 (no perspective yet).
-    out.position = vec4<f32>(in.position, 1.0);
+    // w = 1 marks a point; the camera's matrix adds the perspective.
+    out.position = view_projection * vec4<f32>(in.position, 1.0);
     out.color = in.color;
     return out;
 }
