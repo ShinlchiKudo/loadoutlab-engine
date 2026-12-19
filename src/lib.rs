@@ -1,7 +1,8 @@
 //! Loadout Lab Engine: a small 3D engine for single-player card games.
 //!
 //! A game implements [`Game`] and starts with [`run`]. The engine opens the window, draws the
-//! game's objects and labels every frame and tells the game which keys were pressed.
+//! game's objects and labels every frame and tells the game which keys were pressed and
+//! where the player clicked.
 
 mod camera;
 mod engine;
@@ -19,9 +20,10 @@ mod texture;
 use std::sync::Arc;
 use std::time::Instant;
 
+use glam::Vec2;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::window::{Window, WindowId};
 
@@ -50,6 +52,11 @@ pub trait Game {
 
     /// The player pressed a key (called once per press, not again while the key is held).
     fn key_pressed(&mut self, key: Key, engine: &mut Engine);
+
+    /// The player clicked the left mouse button at `position`, in the units of the labels
+    /// (see label.rs); `engine.label_at` tells which label is there. A game without the mouse
+    /// leaves this out: then a click does nothing.
+    fn clicked(&mut self, _position: Vec2, _engine: &mut Engine) {}
 
     /// Called before every frame. `seconds` is the time since the last frame (about 0.017 at
     /// 60 frames per second); a game adds it up to wait, and later to move things.
@@ -125,6 +132,23 @@ impl<G: Game> ApplicationHandler for App<G> {
                     && let Some(key) = input::key_from(&event.logical_key)
                 {
                     game.key_pressed(key, engine);
+                }
+            }
+            // The mouse moved; the engine keeps it in pixels, so it stays right when the
+            // window changes its size.
+            WindowEvent::CursorMoved { position, .. } => {
+                let pixels = Vec2::new(position.x as f32, position.y as f32);
+                engine.set_mouse(Some(pixels));
+            }
+            WindowEvent::CursorLeft { .. } => engine.set_mouse(None),
+            // A click with the left button: tell the game where.
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if let Some(position) = engine.mouse() {
+                    game.clicked(position, engine);
                 }
             }
             // Time for a new frame: let the game move on, draw it, then ask for the next one

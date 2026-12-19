@@ -118,12 +118,13 @@ impl Overlay {
         self.font = Some(font);
     }
 
-    /// How wide a label is with its plate, in units.
-    pub fn label_width(&self, label: &Label, area: Area) -> f32 {
-        match &self.font {
-            Some(font) => label_size(font, label, area.letter_pixels(label.size)).x / area.scale,
-            None => 0.0,
-        }
+    /// Where a label lies with its plate: its top left corner and its size, in units.
+    /// `None` before a font is loaded.
+    pub fn label_bounds(&self, label: &Label, area: Area) -> Option<(Vec2, Vec2)> {
+        let font = self.font.as_ref()?;
+        let size = label_size(font, label, area.letter_pixels(label.size));
+        let corner = top_left(label, size, area);
+        Some((area.to_units(corner), size / area.scale))
     }
 
     /// Draws the labels over what is already in `view`.
@@ -184,6 +185,18 @@ fn label_size(font: &Font, label: &Label, pixels: u32) -> Vec2 {
     (text + 2.0 * PADDING * pixels as f32).round()
 }
 
+/// A label's top left corner in pixels, for its size in pixels: the anchor decides how far
+/// it moves to the left, and up and down it is always the middle.
+fn top_left(label: &Label, size: Vec2, area: Area) -> Vec2 {
+    let shift = match label.anchor {
+        Anchor::Left => 0.0,
+        Anchor::Center => 0.5,
+        Anchor::Right => 1.0,
+    };
+    // Whole pixels, so the letters stay sharp.
+    (area.to_pixels(label.position) - size * Vec2::new(shift, 0.5)).round()
+}
+
 /// Builds the rectangles of all labels: first a label's plate, then its letters, so the text
 /// lies on the plate. `None` when the atlas has no room for another letter.
 fn build(
@@ -196,13 +209,7 @@ fn build(
     for label in labels {
         let pixels = area.letter_pixels(label.size);
         let size = label_size(font, label, pixels);
-        // The label's top left corner: the anchor decides how far it moves to the left.
-        let shift = match label.anchor {
-            Anchor::Left => 0.0,
-            Anchor::Center => 0.5,
-            Anchor::Right => 1.0,
-        };
-        let corner = (area.to_pixels(label.position) - size * Vec2::new(shift, 0.5)).round();
+        let corner = top_left(label, size, area);
 
         if label.plate[3] > 0.0 {
             let half = size / 2.0;

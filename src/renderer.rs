@@ -154,9 +154,15 @@ impl Renderer {
         self.area().to_units(pixels)
     }
 
-    /// How wide a label is, in the units of the labels.
-    pub fn label_width(&self, label: &Label) -> f32 {
-        self.overlay.label_width(label, self.area())
+    /// Where a label lies with its plate: its top left corner and its size, in the units of
+    /// the labels. `None` before a font is loaded.
+    pub fn label_bounds(&self, label: &Label) -> Option<(Vec2, Vec2)> {
+        self.overlay.label_bounds(label, self.area())
+    }
+
+    /// A point in the window, from pixels to the units of the labels.
+    pub fn to_units(&self, pixels: Vec2) -> Vec2 {
+        self.area().to_units(pixels)
     }
 
     /// How the 1920 x 1080 units of the labels fit into the window.

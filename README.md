@@ -29,12 +29,13 @@ Works today:
 - Text on the screen, on plates with round corners, at the same spot in every window size
 - Texts from language files (Fluent), so a game can be translated
 - Keyboard input that follows the keyboard layout
+- The mouse: where it is, left clicks, and which label lies under it, so labels can be buttons
 - Movement: things move and turn over time, softly starting and stopping, on a straight line or in an arc, one movement after the other
 
 Still to come:
 
 - Light, and models loaded from files (glTF)
-- The mouse, with buttons and menus
+- Clicking things on the table (3D objects), double clicks and the arrow keys
 - A settings file (TOML), with keys that can be changed and the language
 
 Later: animated characters, sound and music, controller support and Steam features.
@@ -60,6 +61,13 @@ at your option.
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
 
 ## Changelog
+
+### 2026-12-20: The mouse
+
+- `Game::clicked` is new: the engine calls it for a left click, with the position in label units. It has a default that does nothing, so games without the mouse don't change
+- `Engine::mouse` tells where the mouse is, in label units (`None` outside the window)
+- `Engine::label_at` tells which label lies at a point, so a label can be a button
+- `Engine::label_size` gives a label's width and height, so labels can stand in a column
 
 ### 2026-12-19: Movement
 

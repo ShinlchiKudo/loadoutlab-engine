@@ -29,6 +29,8 @@ pub struct Engine {
     /// All texts on the screen, drawn over the table in this order (the last one on top).
     /// They need a font, see `load_font`.
     pub labels: Vec<Label>,
+    /// Where the mouse is in the window, in pixels; `None` while it is outside.
+    mouse: Option<Vec2>,
     /// True once the game wants to stop.
     closing: bool,
 }
@@ -45,6 +47,7 @@ impl Engine {
             textures: vec![white],
             objects: Vec::new(),
             labels: Vec::new(),
+            mouse: None,
             closing: false,
         }
     }
@@ -103,7 +106,36 @@ impl Engine {
     /// How wide a label is, its plate included, in the units of the labels.
     /// So several labels can stand in a row.
     pub fn label_width(&self, label: &Label) -> f32 {
-        self.renderer.label_width(label)
+        self.label_size(label).x
+    }
+
+    /// How wide and how high a label is, its plate included, in the units of the labels.
+    /// So labels can stand in a column, too.
+    pub fn label_size(&self, label: &Label) -> Vec2 {
+        self.renderer
+            .label_bounds(label)
+            .map_or(Vec2::ZERO, |(_, size)| size)
+    }
+
+    /// Where the mouse is, in the units of the labels; `None` while it is outside the window.
+    /// Beside the 1920 x 1080 area (in a window of another shape) it can be below 0 or above
+    /// the edge.
+    pub fn mouse(&self) -> Option<Vec2> {
+        self.mouse.map(|pixels| self.renderer.to_units(pixels))
+    }
+
+    /// The label at this point (in the units of the labels): its place in `labels`. The
+    /// rectangle of its plate counts, also where the plate isn't drawn. Where labels lie on
+    /// top of each other, the one on top wins (the last one in `labels`).
+    pub fn label_at(&self, point: Vec2) -> Option<usize> {
+        self.labels.iter().rposition(|label| {
+            self.renderer
+                .label_bounds(label)
+                .is_some_and(|(corner, size)| {
+                    let inside = point - corner;
+                    inside.cmpge(Vec2::ZERO).all() && inside.cmplt(size).all()
+                })
+        })
     }
 
     /// Closes the window after this frame; the program ends.
@@ -114,6 +146,11 @@ impl Engine {
     /// True once the game called `close`.
     pub(crate) fn closing(&self) -> bool {
         self.closing
+    }
+
+    /// The mouse moved to this point in the window (in pixels), or left the window (`None`).
+    pub(crate) fn set_mouse(&mut self, pixels: Option<Vec2>) {
+        self.mouse = pixels;
     }
 
     /// Follows a new window size.
