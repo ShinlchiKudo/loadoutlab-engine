@@ -29,11 +29,11 @@ Works today:
 - Text on the screen, on plates with round corners, at the same spot in every window size
 - Texts from language files (Fluent), so a game can be translated
 - Keyboard input that follows the keyboard layout
+- Movement: things move and turn over time, softly starting and stopping, on a straight line or in an arc, one movement after the other
 
 Still to come:
 
 - Light, and models loaded from files (glTF)
-- Short animations in a queue, which a key or click can skip
 - The mouse, with buttons and menus
 - A settings file (TOML), with keys that can be changed and the language
 
@@ -60,6 +60,13 @@ at your option.
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
 
 ## Changelog
+
+### 2026-12-19: Movement
+
+- `Pose`: where a thing is and how it is turned; `matrix()` gives the transform for an `Object`
+- `Move`: a movement to a pose in a number of seconds, on a straight line or `lifted` into an arc
+- `Mover`: plays the movements of one thing one after the other; `update` lets time pass, `finish` jumps to the end
+- `ease_in_out`: soft start and stop, used by every movement
 
 ### 2026-12-19: Text, time and language files
 
