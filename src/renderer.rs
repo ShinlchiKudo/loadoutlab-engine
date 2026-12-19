@@ -1,16 +1,20 @@
 //! Drawing with wgpu: talks to the graphics card and puts each frame on the screen.
 
+use std::io;
 use std::sync::Arc;
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use image::RgbaImage;
 use wgpu::util::DeviceExt;
 use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
 
 use crate::camera::Camera;
+use crate::font::Font;
+use crate::label::Label;
 use crate::mesh::{Mesh, Vertex};
 use crate::object::Object;
+use crate::overlay::{Area, Overlay};
 use crate::texture::{self, Texture};
 
 /// The pixel format of the depth buffer: one 32-bit float per pixel.
@@ -53,6 +57,9 @@ pub struct Renderer {
 
     /// The recipe for drawing meshes: which shader, which corner layout, which output format.
     pipeline: wgpu::RenderPipeline,
+
+    /// Draws the labels over the finished 3D picture.
+    overlay: Overlay,
 }
 
 impl Renderer {
@@ -94,6 +101,7 @@ impl Renderer {
         let sampler = texture::create_sampler(&device);
         let pipeline =
             create_mesh_pipeline(&device, config.format, &camera_layout, &texture_layout);
+        let overlay = Overlay::new(&device, config.format, &texture_layout);
         Self {
             surface,
             device,
@@ -106,6 +114,7 @@ impl Renderer {
             texture_layout,
             sampler,
             pipeline,
+            overlay,
         }
     }
 
@@ -124,6 +133,35 @@ impl Renderer {
             label,
             image,
         )
+    }
+
+    /// Takes the font for all labels from the bytes of a font file.
+    pub fn set_font(&mut self, bytes: &[u8]) -> io::Result<()> {
+        let font = Font::new(&self.device, &self.texture_layout, &self.sampler, bytes)?;
+        self.overlay.set_font(font);
+        Ok(())
+    }
+
+    /// Where a point at the table appears on the screen, in the units of the labels.
+    pub fn screen_position(&self, point: Vec3) -> Vec2 {
+        // The camera's matrix gives -1 to 1 in both directions, with y pointing up;
+        // pixels count from the top left corner, with y pointing down.
+        let clip = self.camera.view_projection().project_point3(point);
+        let pixels = Vec2::new(
+            (clip.x + 1.0) / 2.0 * self.config.width as f32,
+            (1.0 - clip.y) / 2.0 * self.config.height as f32,
+        );
+        self.area().to_units(pixels)
+    }
+
+    /// How wide a label is, in the units of the labels.
+    pub fn label_width(&self, label: &Label) -> f32 {
+        self.overlay.label_width(label, self.area())
+    }
+
+    /// How the 1920 x 1080 units of the labels fit into the window.
+    fn area(&self) -> Area {
+        Area::new(self.config.width, self.config.height)
     }
 
     /// Moves the camera and hands its new matrix to the shader.
@@ -157,8 +195,15 @@ impl Renderer {
         );
     }
 
-    /// Draws one frame: fills the window with the room's color, then draws every object.
-    pub fn render(&mut self, meshes: &[Mesh], textures: &[Texture], objects: &[Object]) {
+    /// Draws one frame: fills the window with the room's color, draws every object and then
+    /// the labels over it.
+    pub fn render(
+        &mut self,
+        meshes: &[Mesh],
+        textures: &[Texture],
+        objects: &[Object],
+        labels: &[Label],
+    ) {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
@@ -217,6 +262,10 @@ impl Renderer {
                 meshes[object.mesh.0].draw(&mut pass);
             }
         }
+        // The labels come last, in a render pass of their own without a depth buffer.
+        let area = self.area();
+        self.overlay
+            .draw(&self.device, &self.queue, &mut encoder, &view, labels, area);
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
     }

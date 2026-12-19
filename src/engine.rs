@@ -1,20 +1,22 @@
 //! The engine: everything a game uses to put things on the table.
 
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use image::{Rgba, RgbaImage};
 use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
 
+use crate::label::Label;
 use crate::mesh::{Mesh, MeshId};
 use crate::object::Object;
 use crate::renderer::Renderer;
 use crate::texture::{Texture, TextureId};
 
-/// What a game works with: it loads textures, builds meshes, sets the camera and fills
-/// `objects`. The engine draws `objects` in every frame.
+/// What a game works with: it loads textures and a font, builds meshes, sets the camera and
+/// fills `objects` and `labels`. The engine draws both in every frame.
 pub struct Engine {
     /// Talks to the graphics card.
     renderer: Renderer,
@@ -24,6 +26,11 @@ pub struct Engine {
     textures: Vec<Texture>,
     /// Everything that is drawn, in any order (the depth buffer sorts it out).
     pub objects: Vec<Object>,
+    /// All texts on the screen, drawn over the table in this order (the last one on top).
+    /// They need a font, see `load_font`.
+    pub labels: Vec<Label>,
+    /// True once the game wants to stop.
+    closing: bool,
 }
 
 impl Engine {
@@ -37,6 +44,8 @@ impl Engine {
             meshes: Vec::new(),
             textures: vec![white],
             objects: Vec::new(),
+            labels: Vec::new(),
+            closing: false,
         }
     }
 
@@ -47,6 +56,13 @@ impl Engine {
         let texture = self.renderer.create_texture(&path.to_string_lossy(), image);
         self.textures.push(texture);
         Ok(TextureId(self.textures.len() - 1))
+    }
+
+    /// Loads the font (TTF or OTF) that all labels use. It must have one fixed weight:
+    /// of a variable font only the default weight would be used.
+    pub fn load_font(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
+        let bytes = std::fs::read(path)?;
+        self.renderer.set_font(&bytes)
     }
 
     /// Plain white: an object with it shows just the color of its mesh.
@@ -78,15 +94,37 @@ impl Engine {
         self.renderer.set_camera(eye, target);
     }
 
+    /// Where a point at the table appears on the screen, in the units of the labels
+    /// (1920 x 1080, see label.rs). So a label can stand next to a card.
+    pub fn screen_position(&self, point: Vec3) -> Vec2 {
+        self.renderer.screen_position(point)
+    }
+
+    /// How wide a label is, its plate included, in the units of the labels.
+    /// So several labels can stand in a row.
+    pub fn label_width(&self, label: &Label) -> f32 {
+        self.renderer.label_width(label)
+    }
+
+    /// Closes the window after this frame; the program ends.
+    pub fn close(&mut self) {
+        self.closing = true;
+    }
+
+    /// True once the game called `close`.
+    pub(crate) fn closing(&self) -> bool {
+        self.closing
+    }
+
     /// Follows a new window size.
     pub(crate) fn resize(&mut self, width: u32, height: u32) {
         self.renderer.resize(width, height);
     }
 
-    /// Draws one frame with all objects.
+    /// Draws one frame with all objects and labels.
     pub(crate) fn render(&mut self) {
         self.renderer
-            .render(&self.meshes, &self.textures, &self.objects);
+            .render(&self.meshes, &self.textures, &self.objects, &self.labels);
     }
 
     /// Keeps a mesh and returns its number.

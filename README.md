@@ -2,7 +2,7 @@
 
 A small 3D engine in Rust for single-player card games.
 
-> **Status:** early development. The concept is finished and the first version is being built; nothing is usable yet.
+> **Status:** early development. The first version is being built feature by feature, and the graphic version of [Blackjack](https://github.com/ShinlchiKudo/blackjack-rust) already runs on it. The API still changes with every feature.
 
 ## What it is
 
@@ -20,15 +20,22 @@ The engine knows no game rules. Every game brings its own rules library, and the
 
 That way the same rules run in a simple text version in the console and in the 3D version on the engine.
 
-## Planned for version 1
+## Version 1
 
-- A window and frame loop on Linux and Windows
-- 3D drawing with one fixed camera, light and depth
-- Models and textures loaded from files (glTF)
+Works today:
+
+- A window and frame loop (on Linux; Windows isn't tested yet)
+- 3D drawing with one fixed camera, depth and textures (PNG)
+- Text on the screen, on plates with round corners, at the same spot in every window size
+- Texts from language files (Fluent), so a game can be translated
+- Keyboard input that follows the keyboard layout
+
+Still to come:
+
+- Light, and models loaded from files (glTF)
 - Short animations in a queue, which a key or click can skip
-- Keyboard and mouse input, with keys that can be changed
-- Buttons, menus and text in English and German (Fluent language files)
-- A settings file (TOML)
+- The mouse, with buttons and menus
+- A settings file (TOML), with keys that can be changed and the language
 
 Later: animated characters, sound and music, controller support and Steam features.
 
@@ -51,3 +58,13 @@ Licensed under either of
 at your option.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+
+## Changelog
+
+### 2026-12-19: Text, time and language files
+
+- Labels: text on the screen in a font the game loads, on plates with round corners; they scale with the window
+- `Engine::screen_position` tells where a point at the table appears on the screen, so a label can stand next to a card
+- `Game::update` is new and required: the engine calls it before every frame with the seconds since the last one
+- `Texts` loads all texts of a game from a language file (Fluent, `.ftl`)
+- The space bar is reported as a key, and `Engine::close` ends the program

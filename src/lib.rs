@@ -1,17 +1,22 @@
 //! Loadout Lab Engine: a small 3D engine for single-player card games.
 //!
 //! A game implements [`Game`] and starts with [`run`]. The engine opens the window, draws the
-//! game's objects every frame and tells the game which keys were pressed.
+//! game's objects and labels every frame and tells the game which keys were pressed.
 
 mod camera;
 mod engine;
+mod font;
 mod input;
+mod label;
 mod mesh;
 mod object;
+mod overlay;
 mod renderer;
+mod texts;
 mod texture;
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -21,13 +26,19 @@ use winit::window::{Window, WindowId};
 
 pub use engine::Engine;
 pub use input::Key;
+pub use label::{Anchor, Label};
 pub use mesh::MeshId;
 pub use object::Object;
+pub use texts::{TextValue, Texts};
 pub use texture::TextureId;
 
 /// The math library of the engine (vectors and matrices). Games use it through the engine,
 /// so both always use the same version.
 pub use glam;
+
+/// The longest time one frame may count, in seconds. After a pause (the window was hidden or
+/// the computer slept) the game goes on from where it was instead of jumping ahead.
+const LONGEST_FRAME: f32 = 0.1;
 
 /// A game on the engine. The engine creates it once the window is open and tells it what
 /// the player does.
@@ -37,6 +48,10 @@ pub trait Game {
 
     /// The player pressed a key (called once per press, not again while the key is held).
     fn key_pressed(&mut self, key: Key, engine: &mut Engine);
+
+    /// Called before every frame. `seconds` is the time since the last frame (about 0.017 at
+    /// 60 frames per second); a game adds it up to wait, and later to move things.
+    fn update(&mut self, seconds: f32, engine: &mut Engine);
 }
 
 /// Opens the window with this title, starts the game and runs until the window is closed.
@@ -47,6 +62,7 @@ pub fn run<G: Game>(title: &str) {
         window: None,
         engine: None,
         game: None,
+        last_frame: Instant::now(),
     };
     event_loop.run_app(&mut app).expect("the event loop failed");
 }
@@ -61,6 +77,8 @@ struct App<G> {
     engine: Option<Engine>,
     /// The game; created right after the engine.
     game: Option<G>,
+    /// When the last frame was drawn, to know how much time has passed since.
+    last_frame: Instant,
 }
 
 impl<G: Game> ApplicationHandler for App<G> {
@@ -80,6 +98,8 @@ impl<G: Game> ApplicationHandler for App<G> {
             let mut engine = Engine::new(window.clone(), event_loop.owned_display_handle());
             self.game = Some(G::start(&mut engine));
             self.engine = Some(engine);
+            // Loading took a while; the first frame starts counting now.
+            self.last_frame = Instant::now();
             // Ask for the first frame; every frame then asks for the next one.
             window.request_redraw();
             self.window = Some(window);
@@ -105,8 +125,12 @@ impl<G: Game> ApplicationHandler for App<G> {
                     game.key_pressed(key, engine);
                 }
             }
-            // Time for a new frame: draw it, then ask for the next one (the frame loop).
+            // Time for a new frame: let the game move on, draw it, then ask for the next one
+            // (the frame loop).
             WindowEvent::RedrawRequested => {
+                let seconds = self.last_frame.elapsed().as_secs_f32().min(LONGEST_FRAME);
+                self.last_frame = Instant::now();
+                game.update(seconds, engine);
                 engine.render();
                 if let Some(window) = &self.window {
                     window.request_redraw();
@@ -114,6 +138,10 @@ impl<G: Game> ApplicationHandler for App<G> {
             }
             // All other events are ignored for now.
             _ => {}
+        }
+        // The game asked to stop (see `Engine::close`).
+        if engine.closing() {
+            event_loop.exit();
         }
     }
 }

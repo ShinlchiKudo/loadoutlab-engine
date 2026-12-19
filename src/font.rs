@@ -1,0 +1,214 @@
+//! The font: turns letters into small pictures and keeps them on the graphics card.
+//!
+//! A font file holds only the outlines of the letters. `fontdue` fills an outline with pixels
+//! (rasterizing). Each finished letter is copied once into one big texture, the atlas; from
+//! then on, drawing the letter means drawing a small rectangle that shows its part of the atlas.
+
+use std::collections::HashMap;
+use std::io;
+
+use glam::Vec2;
+
+/// Width and height of the atlas in pixels.
+const ATLAS_SIZE: u32 = 2048;
+
+/// A letter in the atlas and where it belongs in a line of text. All numbers are pixels.
+#[derive(Debug, Clone, Copy)]
+pub struct Glyph {
+    /// The letter's left top corner in the atlas (0 to 1, like every texture coordinate).
+    pub uv_min: Vec2,
+    /// The letter's right bottom corner in the atlas.
+    pub uv_max: Vec2,
+    /// From the pen (on the baseline, where the letters stand) to the picture's left top corner.
+    pub offset: Vec2,
+    /// The size of the picture; a space has size 0.
+    pub size: Vec2,
+    /// How far the pen moves on to the next letter.
+    pub advance: f32,
+}
+
+/// The font of all labels and the atlas with the letters used so far.
+pub struct Font {
+    /// The outlines from the font file.
+    outlines: fontdue::Font,
+    /// The atlas on the graphics card: one byte per pixel, how much of it the letter covers.
+    atlas: wgpu::Texture,
+    /// The atlas, plugged in the way the shader expects (`@group(0)` in overlay.wgsl).
+    bind_group: wgpu::BindGroup,
+    /// Every letter in the atlas, by character and size in pixels.
+    glyphs: HashMap<(char, u32), Glyph>,
+    /// Where the next letter goes: the letters fill the atlas row by row.
+    next: (u32, u32),
+    /// The height of the tallest letter in the current row.
+    row_height: u32,
+}
+
+impl Font {
+    /// Reads the font file and creates the empty atlas.
+    pub fn new(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        bytes: &[u8],
+    ) -> io::Result<Self> {
+        let outlines = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let atlas = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("font atlas"),
+            size: wgpu::Extent3d {
+                width: ATLAS_SIZE,
+                height: ATLAS_SIZE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            // R8: one channel is enough, the color comes from the label.
+            format: wgpu::TextureFormat::R8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("font atlas"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ],
+        });
+        Ok(Self {
+            outlines,
+            atlas,
+            bind_group,
+            glyphs: HashMap::new(),
+            next: (0, 0),
+            row_height: 0,
+        })
+    }
+
+    /// The atlas, ready to be set with `set_bind_group(0, ...)`.
+    pub fn bind_group(&self) -> &wgpu::BindGroup {
+        &self.bind_group
+    }
+
+    /// How wide one line of text is, in pixels.
+    pub fn line_width(&self, line: &str, pixels: u32) -> f32 {
+        line.chars()
+            .map(|c| self.outlines.metrics(c, pixels as f32).advance_width)
+            .sum()
+    }
+
+    /// From one line of text to the next, in pixels.
+    pub fn line_height(&self, pixels: u32) -> f32 {
+        let (ascent, descent) = self.ascent_and_descent(pixels);
+        (ascent - descent).round()
+    }
+
+    /// From the top of a line down to its baseline, in pixels.
+    pub fn baseline(&self, pixels: u32) -> f32 {
+        self.ascent_and_descent(pixels).0.round()
+    }
+
+    /// How far the letters reach above and below the baseline (below is negative).
+    fn ascent_and_descent(&self, pixels: u32) -> (f32, f32) {
+        match self.outlines.horizontal_line_metrics(pixels as f32) {
+            Some(metrics) => (metrics.ascent, metrics.descent),
+            // A font without these numbers: a common guess.
+            None => (0.8 * pixels as f32, -0.2 * pixels as f32),
+        }
+    }
+
+    /// The letter `c` at this size. The first time it is drawn into the atlas, after that it
+    /// is only looked up. `None` when the atlas is full (see `clear`).
+    pub fn glyph(&mut self, queue: &wgpu::Queue, c: char, pixels: u32) -> Option<Glyph> {
+        if let Some(glyph) = self.glyphs.get(&(c, pixels)) {
+            return Some(*glyph);
+        }
+        let (metrics, coverage) = self.outlines.rasterize(c, pixels as f32);
+        // One empty pixel all around, so neighbors in the atlas never shine through.
+        let (width, height) = (metrics.width as u32 + 2, metrics.height as u32 + 2);
+        let (x, y) = self.reserve(width, height)?;
+        self.write(queue, x, y, &metrics, &coverage);
+
+        let size = Vec2::new(metrics.width as f32, metrics.height as f32);
+        let corner = Vec2::new(x as f32 + 1.0, y as f32 + 1.0);
+        let glyph = Glyph {
+            uv_min: corner / ATLAS_SIZE as f32,
+            uv_max: (corner + size) / ATLAS_SIZE as f32,
+            // fontdue counts up from the baseline to the bottom of the picture; the screen
+            // counts down to its top.
+            offset: Vec2::new(metrics.xmin as f32, -(metrics.ymin as f32 + size.y)),
+            size,
+            advance: metrics.advance_width,
+        };
+        self.glyphs.insert((c, pixels), glyph);
+        Some(glyph)
+    }
+
+    /// Empties the atlas, for example after many changes of the window size.
+    pub fn clear(&mut self) {
+        self.glyphs.clear();
+        self.next = (0, 0);
+        self.row_height = 0;
+    }
+
+    /// Finds a free spot in the atlas: in the current row, or at the start of the next one.
+    fn reserve(&mut self, width: u32, height: u32) -> Option<(u32, u32)> {
+        if self.next.0 + width > ATLAS_SIZE {
+            self.next = (0, self.next.1 + self.row_height);
+            self.row_height = 0;
+        }
+        if width > ATLAS_SIZE || self.next.1 + height > ATLAS_SIZE {
+            return None;
+        }
+        let spot = self.next;
+        self.next.0 += width;
+        self.row_height = self.row_height.max(height);
+        Some(spot)
+    }
+
+    /// Copies a letter with its empty border into the atlas at (x, y).
+    fn write(
+        &self,
+        queue: &wgpu::Queue,
+        x: u32,
+        y: u32,
+        metrics: &fontdue::Metrics,
+        coverage: &[u8],
+    ) {
+        let (width, height) = (metrics.width + 2, metrics.height + 2);
+        let mut bordered = vec![0; width * height];
+        for row in 0..metrics.height {
+            let from = row * metrics.width;
+            let to = (row + 1) * width + 1;
+            bordered[to..to + metrics.width].copy_from_slice(&coverage[from..from + metrics.width]);
+        }
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.atlas,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x, y, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            &bordered,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width as u32),
+                rows_per_image: Some(height as u32),
+            },
+            wgpu::Extent3d {
+                width: width as u32,
+                height: height as u32,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+}
