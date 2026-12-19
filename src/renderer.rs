@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
+use image::RgbaImage;
 use wgpu::util::DeviceExt;
 use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
@@ -10,6 +11,7 @@ use winit::window::Window;
 use crate::camera::Camera;
 use crate::mesh::{Mesh, Vertex};
 use crate::object::Object;
+use crate::texture::{self, Texture};
 
 /// The pixel format of the depth buffer: one 32-bit float per pixel.
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -43,14 +45,14 @@ pub struct Renderer {
     /// Hands the camera buffer to the shader (`@group(0) @binding(0)` in mesh.wgsl).
     camera_bind_group: wgpu::BindGroup,
 
+    /// The socket every texture is plugged into (`@group(1)` in mesh.wgsl).
+    texture_layout: wgpu::BindGroupLayout,
+
+    /// How the shader reads textures; shared by all of them.
+    sampler: wgpu::Sampler,
+
     /// The recipe for drawing meshes: which shader, which corner layout, which output format.
     pipeline: wgpu::RenderPipeline,
-
-    /// The table top: a green rectangle in the middle, for now.
-    table: Object,
-
-    /// The card: a white rectangle at the player's spot, for now.
-    card: Object,
 }
 
 impl Renderer {
@@ -88,17 +90,10 @@ impl Renderer {
         let camera = Camera::new(config.width, config.height);
         let (camera_buffer, camera_layout, camera_bind_group) =
             create_camera_binding(&device, &camera);
-        let pipeline = create_mesh_pipeline(&device, config.format, &camera_layout);
-        // The table top: 1.6 × 0.9 m, in table green; it stays in the middle (no move).
-        let table = Object {
-            mesh: Mesh::rectangle(&device, "table", 1.6, 0.9, [0.05, 0.3, 0.15]),
-            transform: Mat4::IDENTITY,
-        };
-        // A playing card: 63 × 88 mm, 20 cm towards the player, 1 mm above the table.
-        let card = Object {
-            mesh: Mesh::rectangle(&device, "card", 0.063, 0.088, [0.95, 0.95, 0.9]),
-            transform: Mat4::from_translation(Vec3::new(0.0, 0.001, 0.2)),
-        };
+        let texture_layout = texture::create_layout(&device);
+        let sampler = texture::create_sampler(&device);
+        let pipeline =
+            create_mesh_pipeline(&device, config.format, &camera_layout, &texture_layout);
         Self {
             surface,
             device,
@@ -108,10 +103,33 @@ impl Renderer {
             camera,
             camera_buffer,
             camera_bind_group,
+            texture_layout,
+            sampler,
             pipeline,
-            table,
-            card,
         }
+    }
+
+    /// The opened graphics card, for building meshes.
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    /// Copies an image to the graphics card as a texture.
+    pub fn create_texture(&self, label: &str, image: RgbaImage) -> Texture {
+        Texture::new(
+            &self.device,
+            &self.queue,
+            &self.texture_layout,
+            &self.sampler,
+            label,
+            image,
+        )
+    }
+
+    /// Moves the camera and hands its new matrix to the shader.
+    pub fn set_camera(&mut self, eye: Vec3, target: Vec3) {
+        self.camera.look(eye, target);
+        self.write_camera();
     }
 
     /// Adapts the surface to a new window size.
@@ -127,6 +145,11 @@ impl Renderer {
         self.depth_view = create_depth_view(&self.device, width, height);
         // The camera follows the window's new shape, so nothing gets stretched.
         self.camera.resize(width, height);
+        self.write_camera();
+    }
+
+    /// Writes the camera's current matrix into its buffer, where the shader reads it.
+    fn write_camera(&self) {
         self.queue.write_buffer(
             &self.camera_buffer,
             0,
@@ -134,8 +157,8 @@ impl Renderer {
         );
     }
 
-    /// Draws one frame: fills the window with the room's color, draws the table, then the card.
-    pub fn render(&mut self) {
+    /// Draws one frame: fills the window with the room's color, then draws every object.
+    pub fn render(&mut self, meshes: &[Mesh], textures: &[Texture], objects: &[Object]) {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
@@ -186,9 +209,13 @@ impl Renderer {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
-            // The depth buffer decides what lies on top, so the order no longer matters.
-            self.table.draw(&mut pass);
-            self.card.draw(&mut pass);
+            // The depth buffer decides what lies on top, so the order doesn't matter.
+            for object in objects {
+                // The object's texture (group 1) and its place (the immediates).
+                pass.set_bind_group(1, textures[object.texture.0].bind_group(), &[]);
+                pass.set_immediates(0, bytemuck::bytes_of(&object.transform));
+                meshes[object.mesh.0].draw(&mut pass);
+            }
         }
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
@@ -200,14 +227,15 @@ fn create_mesh_pipeline(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     camera_layout: &wgpu::BindGroupLayout,
+    texture_layout: &wgpu::BindGroupLayout,
 ) -> wgpu::RenderPipeline {
     // include_wgsl! puts the shader file into the program when it is compiled.
     let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/mesh.wgsl"));
-    // The layout lists the data the shader reads: bind group 0 is the camera,
-    // the immediates hold the object's transform (see object.rs).
+    // The layout lists the data the shader reads: bind group 0 is the camera, bind group 1
+    // the object's texture, and the immediates hold the object's transform (see object.rs).
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("mesh layout"),
-        bind_group_layouts: &[Some(camera_layout)],
+        bind_group_layouts: &[Some(camera_layout), Some(texture_layout)],
         immediate_size: IMMEDIATE_SIZE,
     });
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -220,8 +248,12 @@ fn create_mesh_pipeline(
             compilation_options: Default::default(),
             buffers: &[Some(Vertex::layout())], // new in wgpu 31
         },
-        // Every 3 corners make one triangle; the default does exactly that.
-        primitive: wgpu::PrimitiveState::default(),
+        // Every 3 corners make one triangle. Triangles seen from behind are skipped
+        // (back-face culling), so a card only shows the side that faces the camera.
+        primitive: wgpu::PrimitiveState {
+            cull_mode: Some(wgpu::Face::Back),
+            ..Default::default()
+        },
         // Depth: a pixel is only drawn when it is nearer than what is already there.
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,

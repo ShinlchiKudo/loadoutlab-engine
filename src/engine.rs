@@ -1,0 +1,97 @@
+//! The engine: everything a game uses to put things on the table.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use glam::Vec3;
+use image::{Rgba, RgbaImage};
+use winit::event_loop::OwnedDisplayHandle;
+use winit::window::Window;
+
+use crate::mesh::{Mesh, MeshId};
+use crate::object::Object;
+use crate::renderer::Renderer;
+use crate::texture::{Texture, TextureId};
+
+/// What a game works with: it loads textures, builds meshes, sets the camera and fills
+/// `objects`. The engine draws `objects` in every frame.
+pub struct Engine {
+    /// Talks to the graphics card.
+    renderer: Renderer,
+    /// All meshes; a `MeshId` is a place in this list.
+    meshes: Vec<Mesh>,
+    /// All textures; a `TextureId` is a place in this list. Number 0 is plain white.
+    textures: Vec<Texture>,
+    /// Everything that is drawn, in any order (the depth buffer sorts it out).
+    pub objects: Vec<Object>,
+}
+
+impl Engine {
+    /// Opens the graphics card for the window and prepares the white texture.
+    pub(crate) fn new(window: Arc<Window>, display: OwnedDisplayHandle) -> Self {
+        let renderer = Renderer::new(window, display);
+        let white_pixel = RgbaImage::from_pixel(1, 1, Rgba([255, 255, 255, 255]));
+        let white = renderer.create_texture("white", white_pixel);
+        Self {
+            renderer,
+            meshes: Vec::new(),
+            textures: vec![white],
+            objects: Vec::new(),
+        }
+    }
+
+    /// Loads an image file (PNG) as a texture.
+    pub fn load_texture(&mut self, path: impl AsRef<Path>) -> Result<TextureId, image::ImageError> {
+        let path = path.as_ref();
+        let image = image::open(path)?.to_rgba8();
+        let texture = self.renderer.create_texture(&path.to_string_lossy(), image);
+        self.textures.push(texture);
+        Ok(TextureId(self.textures.len() - 1))
+    }
+
+    /// Plain white: an object with it shows just the color of its mesh.
+    pub fn white(&self) -> TextureId {
+        TextureId(0)
+    }
+
+    /// Builds a flat rectangle lying on the table (see `Mesh::rectangle`).
+    pub fn rectangle(&mut self, label: &str, width: f32, length: f32, color: [f32; 3]) -> MeshId {
+        let mesh = Mesh::rectangle(self.renderer.device(), label, width, length, color);
+        self.add_mesh(mesh)
+    }
+
+    /// Builds a box standing on the table (see `Mesh::cuboid`).
+    pub fn cuboid(
+        &mut self,
+        label: &str,
+        width: f32,
+        height: f32,
+        length: f32,
+        color: [f32; 3],
+    ) -> MeshId {
+        let mesh = Mesh::cuboid(self.renderer.device(), label, width, height, length, color);
+        self.add_mesh(mesh)
+    }
+
+    /// Puts the camera's eye at `eye`, looking at `target` (in meters, see camera.rs).
+    pub fn set_camera(&mut self, eye: Vec3, target: Vec3) {
+        self.renderer.set_camera(eye, target);
+    }
+
+    /// Follows a new window size.
+    pub(crate) fn resize(&mut self, width: u32, height: u32) {
+        self.renderer.resize(width, height);
+    }
+
+    /// Draws one frame with all objects.
+    pub(crate) fn render(&mut self) {
+        self.renderer
+            .render(&self.meshes, &self.textures, &self.objects);
+    }
+
+    /// Keeps a mesh and returns its number.
+    fn add_mesh(&mut self, mesh: Mesh) -> MeshId {
+        self.meshes.push(mesh);
+        MeshId(self.meshes.len() - 1)
+    }
+}

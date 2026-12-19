@@ -26,7 +26,8 @@ pub struct Camera {
 }
 
 impl Camera {
-    /// Seats the camera at the player's place, for a window of the given size.
+    /// A camera at the player's place, for a window of the given size.
+    /// A game sets its own view with `Engine::set_camera`.
     pub fn new(width: u32, height: u32) -> Self {
         Self {
             // 60 cm from the middle of the table towards the player, 45 cm above it.
@@ -35,6 +36,12 @@ impl Camera {
             fov_y: 45.0_f32.to_radians(),
             aspect: width as f32 / height as f32,
         }
+    }
+
+    /// Moves the eye to `eye`, looking at `target`.
+    pub fn look(&mut self, eye: Vec3, target: Vec3) {
+        self.eye = eye;
+        self.target = target;
     }
 
     /// Follows a new window size.
