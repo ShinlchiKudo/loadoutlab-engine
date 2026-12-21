@@ -61,6 +61,16 @@ impl Engine {
         Ok(TextureId(self.textures.len() - 1))
     }
 
+    /// Creates a texture for one short line and returns its width divided by its height.
+    /// Returns None without a font or visible glyphs. Reuse the result across frames.
+    pub fn text_texture(&mut self, text: &str, color: [u8; 3]) -> Option<(TextureId, f32)> {
+        let image = self.renderer.text_image(text, color)?;
+        let aspect = image.width() as f32 / image.height() as f32;
+        let texture = self.renderer.create_texture(text, image);
+        self.textures.push(texture);
+        Some((TextureId(self.textures.len() - 1), aspect))
+    }
+
     /// Loads the font (TTF or OTF) that all labels use. It must have one fixed weight:
     /// of a variable font only the default weight would be used.
     pub fn load_font(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
@@ -71,6 +81,15 @@ impl Engine {
     /// Plain white: an object with it shows just the color of its mesh.
     pub fn white(&self) -> TextureId {
         TextureId(0)
+    }
+
+    /// Builds a rounded disc resting on the table. Both dimensions are in meters.
+    ///
+    /// # Panics
+    /// Panics if the radius or height is not positive and finite.
+    pub fn rounded_disc(&mut self, label: &str, radius: f32, height: f32) -> MeshId {
+        let mesh = Mesh::rounded_disc(self.renderer.device(), label, radius, height);
+        self.add_mesh(mesh)
     }
 
     /// Builds a flat rectangle lying on the table (see `Mesh::rectangle`).

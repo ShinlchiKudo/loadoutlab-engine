@@ -26,16 +26,18 @@ Works today:
 
 - A window and frame loop (on Linux; Windows isn't tested yet)
 - 3D drawing with one fixed camera, depth and textures (PNG)
+- Rounded discs with a recessed face and a closed base
+- Text on 3D surfaces using the loaded font
 - Text on the screen, on plates with round corners, at the same spot in every window size
 - Texts from language files (Fluent), so a game can be translated
-- Keyboard input that follows the keyboard layout
+- Keyboard input that follows the keyboard layout, including the Left and Right arrow keys
 - The mouse: where it is, left clicks, and which label lies under it, so labels can be buttons
 - Movement: things move and turn over time, softly starting and stopping, on a straight line or in an arc, one movement after the other
 
 Still to come:
 
 - Light, and models loaded from files (glTF)
-- Clicking things on the table (3D objects), double clicks and the arrow keys
+- Clicking 3D objects on the table
 - A settings file (TOML), with keys that can be changed and the language
 
 Later: animated characters, sound and music, controller support and Steam features.
@@ -61,6 +63,12 @@ at your option.
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
 
 ## Changelog
+
+### 2026-12-21: Rounded discs and text on 3D objects
+
+- `Engine::rounded_disc` builds a reusable shape with a rounded rim and a shallow recess
+- `Engine::text_texture` turns a short line into a texture and returns its aspect ratio
+- `Key::ArrowLeft` and `Key::ArrowRight` are now reported to games. Update exhaustive matches on `Key` to handle them
 
 ### 2026-12-20: The mouse
 

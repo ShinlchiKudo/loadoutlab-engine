@@ -1,0 +1,354 @@
+# Loadout Lab Engine – Concept
+
+Dec 21, 2026 · Florian Schörgenhuber
+
+Version 1 is built up to feature 4, part 1 (Dec 20, 2026): the cards, whole rounds of Blackjack, movement and the mouse work. Feature 4, part 2 is underway. The engine reports Left and Right (4.2.1). The engine builds rounded discs (4.2.2). The five textured chips now show the current table’s bets (4.2.3b).
+
+Every point in this concept is marked **Decided** (agreed, build it this way), **Open** (still to choose; a proposal may be given), **Wish** (from the look wishes of Dec 19, 2026) or **Replaced** (an older decision that no longer holds).
+
+## Status
+
+| Date | Step | What was built | Commits |
+| --- | --- | --- | --- |
+| Dec 21, 2026 | 4.2.3b: text on meshes | `Engine::text_texture` returns a texture and its aspect ratio using the loaded font. Blackjack places dark brown values on the chips. The first screenshot shows jagged digits. The mesh shader discards alpha below 0.5 and makes the rest opaque. | – |
+| Dec 21, 2026 | 4.2.2: rounded discs | `Engine::rounded_disc` builds a recessed face, rounded rim, sides and base. A unit test checks the closed surface. The outer rings sample at most 94% of the texture radius to avoid transparent edges. The developer reviewed the first preview and kept the 40 mm diameter. Check readability with four digits next. | – |
+| Dec 21, 2026 | 4.2.1: arrow keys | The engine reports Left and Right. Blackjack reserves them for chip selection. | – |
+| Dec 20, 2026 | Feature 4, part 1: the mouse | The engine reports the mouse (`Game::clicked`, `Engine::mouse`, `label_at`, `label_size`). Blackjack has buttons on every screen; each stands for the key written on it. The actions sit at the bottom left; the top right holds “(Esc) Settings”, “(T) Tables”, “(Q) Quit” and the stats box. A first settings screen and the quit question | engine `d811128`, Blackjack `cdb55c2` |
+| Dec 19, 2026 | Feature 3: movement | Engine: `motion.rs` with `Pose`, `Move`, `Mover`, `ease_in_out` (6 unit tests). Blackjack: cards slide out of the shoe face down and flip at their places, the hole card stays down until the reveal, the double card lies sideways, split hands move apart, all cards slide to the discard pile at the next round, each hand’s result glides out of its bet | engine `1be0104`, Blackjack `92cc386` |
+| Dec 19, 2026 | Look wishes taken in | See Wishes for the finished look; older points that differ are marked Replaced | – |
+| Dec 19, 2026 | Feature 2, part 2: start, tables, statistics | Welcome back or name entry, the table choice (T) and the statistics (I); only the Blackjack repo changed | Blackjack `93bf1dd` |
+| Dec 19, 2026 | Feature 2, part 1: whole rounds | Engine: labels (text on dark plates with round corners) over the 3D picture, `Game::update` before every frame, texts from Fluent files. Blackjack: whole rounds, the rule events shown one after the other, saving after every action, game over | engine `d24f6d9`, Blackjack `4db1ec7` |
+| Dec 19, 2026 | Feature 1: cards on the table | Engine: textures with mipmaps, the `Game` trait, `Engine` with its list `objects`, back-face culling, keys that follow the keyboard layout. Blackjack: the graphic version as a second program; keys 1 to 5 place the bet and deal; camera view B; shoe right, discard pile left | – |
+| Dec 18, 2026 | 3D foundation complete | Fixed camera at the player’s seat (world in meters), depth buffer, every thing is an `Object` with its own transform (sent as immediates). Light waits for the look. | – |
+| Dec 17, 2026 | Shapes from Rust | `Vertex` and `Mesh` (vertex and index buffer); the shader `mesh.wgsl` reads the corners from the buffer | – |
+| Dec 16, 2026 | Window and wgpu | A window (1280 × 720) opens and closes cleanly; wgpu 31 clears it every frame (VSync); the repo is on GitHub as `ShinlchiKudo/loadoutlab-engine` | – |
+| Dec 16, 2026 | Preparation | Concept finished; repo set up (library, licenses, README); card images and font ready; laptop set up (Rust, Vulkan drivers and tools, Blender, RenderDoc); placeholder textures from Poly Haven | – |
+
+## Goal and scope
+
+A small engine in Rust for single-player card games with 2.5D graphics. Blackjack is the first game on it, Solitaire the second.
+
+- **Decided:** own engine, written in Rust, in its own GitHub repo (Unreal Engine 5 was considered and not chosen); its name is Loadout Lab Engine, the repo and crate are called `loadoutlab-engine`, and it is open source under MIT OR Apache-2.0
+- **Decided:** built on low-level libraries: `winit` for the window, `wgpu` for the graphics; everything above them is own code
+- **Decided:** made for card games; Blackjack first, Solitaire next, more card games later
+- **Decided:** single player only; no network, no real money
+- **Decided:** 2.5D means real 3D models seen from one fixed camera that never moves (like the modern Super Mario Bros. games); see Look and camera
+- **Decided:** Windows and Linux; a Steam release is possible later
+- **Decided:** keyboard (every action has a key, keys can be changed) and mouse (buttons for every action); since Dec 19, 2026 the mouse is the main way to play
+- **Decided:** English and German; all texts come from language files
+- **Decided:** sound effects and music are part of the game; see Sound and music
+- **Decided:** a long-term project by one developer; no deadline
+
+## Principles
+
+The engine shows a card game; it never decides one. Rules live in each game's own library.
+
+- **Decided:** the engine knows no game rules. Each game brings its own rules library (like `blackjack`) without any screen or keyboard code
+- **Decided:** a front-end talks to the rules in three steps: ask `phase()`, send `apply(action)`, show the returned events in order
+- **Decided:** the rules work out a whole step at once (for example the dealer's complete turn); the engine decides how fast to show it. The speed setting lives in the engine
+- **Decided:** the console version of Blackjack stays as a test and debug front-end; the rules never depend on the engine
+- **Decided (done):** the engine is a library; each game is a program that uses it. The engine runs the window and the frame loop and calls the game's code each frame
+- **Decided:** the tools live in the engine, the choices in the game (for example: the engine moves things, the game decides where and how fast)
+- **Open (proposal):** the engine grows with the games. Version 1 holds only what Blackjack needs; Solitaire adds what it needs when it starts
+- **Open (proposal):** the three-step talk (phase, action, events) becomes a shared pattern for every game, but not a shared Rust trait until the second game shows what really is the same
+
+## Repos and code structure
+
+The engine is one repo; every game is its own repo that pulls the engine in as a git dependency. Engine: `./loadoutlab-engine`, on GitHub as `ShinlchiKudo/loadoutlab-engine`. Blackjack: `./BlackJack_Rust`, on GitHub as `ShinlchiKudo/blackjack-rust`.
+
+```
+Engine repo (loadoutlab-engine): window and frame loop, drawing, animation, input, UI, text and languages, settings
+        ^ git dependency                                   ^ git dependency
+Blackjack repo                                             Solitaire repo (later)
+  Graphic game --uses--> Rules library <--uses-- Console game    own rules library, own graphic game
+  (window version)       blackjack                (test and debug)
+                         (no screen code)
+```
+
+The graphic game and the console game both drive the same rules library; only the graphic game knows the engine. The rules library `blackjack` (phases, actions, events, queries, save files) lives in the Blackjack repo.
+
+- **Decided:** the engine gets its own GitHub repo; every game is its own repo
+- **Decided:** a game uses the engine as a git dependency (branch `main`); locally the Blackjack repo’s `.cargo/config.toml` (not on GitHub) points it to the engine folder next to it
+- **Decided:** the Blackjack repo is one Cargo package with the library `blackjack` (rules) and two programs: `blackjack` (`src/bin/blackjack/`, the graphic version; a plain `cargo run` starts it) and `blackjack-console` (`src/bin/blackjack-console/`)
+- **Decided:** the engine has no program of its own; the graphic Blackjack runs it
+- **Open (proposal):** a game pins the engine to a git tag (for example `v0.1.0`), so a change in the engine never breaks a game by surprise
+- **Open (proposal):** the engine repo starts as one crate; it is split into several crates only when it grows
+- **Open:** where the card types (`Card`, `Suit`, `Rank`, shoe) live once Solitaire starts. Proposal: a small crate `cards` without any graphics, so a rules library can use it without depending on the engine
+- **Open:** where shared art lives (card faces, card back, fonts): in the engine repo, or in each game. Today all game art lives in the Blackjack repo; the engine knows no game art
+
+## Engine parts
+
+What each part must do is decided by what Blackjack needs. The crates in use are fixed; the others are only names to look at.
+
+| Part | What it does | In version 1 | State (Dec 20, 2026) | Crates |
+| --- | --- | --- | --- | --- |
+| Window and frame loop | Opens the window (windowed or fullscreen, chosen resolution) on Windows and Linux, runs the frames, closes cleanly | Yes | Done (1280 × 720, Linux) | `winit` 0.30 |
+| 3D drawing | Draws 3D models from one fixed camera with light, shadows and textures; depth so nearer things cover farther ones | Yes | Done without light and shadows | `wgpu` 31, `glam` 0.34 |
+| Models and textures | Loads the 3D models (table, cards, chips, shoe, room) and their images from files | Yes | Textures done; models are simple shapes in code | `image` 0.25; `gltf` to look at |
+| Animation | Moves, turns and fades objects over time; plays queued moves one after the other at the set speed | Yes | Done (`motion.rs`) | own code |
+| Character animation | Plays the dealer's skeleton animations (deal, flip, collect, wait) and blends from one to the next | Later | – | `gltf` holds skeleton and animations; playing them is own code |
+| Input | Keyboard (also the arrow keys and Space) and mouse (click, hover); keys can be changed | Yes | Left, Right and left click supported. Key rebinding is missing | comes with `winit` |
+| Clicking in 3D | Finds which chip, card or table spot the mouse points at | Yes | Missing (feature 4, part 2) | own code |
+| UI | Buttons with hover and click, menus, sliders, a text field for the name, drawn on top of the 3D scene | Yes | Labels as buttons, hover and click done | own code |
+| Text and languages | Draws text with a font; English and German from language files | Yes | Done, English only so far | `fontdue` 0.9, `fluent-bundle` 0.16 (`glyphon` supports wgpu only up to 30) |
+| Screens and menu | Main menu, name entry, table, table choice, statistics, settings, quit question, game over | Yes | All but the main menu (feature 5) | own code |
+| Settings | Resolution, window mode, volumes, keys, language, speed; saved in a file | Yes | A first screen with the statistics only | `serde` with TOML |
+| Audio | Sound effects and music; volume sliders for overall, music and game sounds | Later | – | `kira` or `rodio` |
+| Controller | Gamepad, Steam Deck | Open | – | `gilrs` |
+| Steam | Achievements, Steam Cloud for the save files | Later | – | `steamworks` |
+
+- **Decided:** every part listed as "Yes" is needed for version 1, because Blackjack's concept asks for it
+- **Decided:** character animation and audio come right after version 1
+- **Open:** controller and Steam Deck support
+
+## How a game plugs into the engine
+
+The game is the glue: it turns the player's input into rule actions and the rule events into movement and text. The engine only plays and draws them.
+
+One turn on the graphic version, from click to picture:
+
+1. The engine reads the keyboard and the mouse and tells the game (`key_pressed`, `clicked`)
+2. The game checks `phase()` and queries like `can_double()`; a matching input becomes an action
+3. The game sends `apply(action)` to the rules and gets the list of events back
+4. The game turns each event into moves (a card slides to the hand, a number glides out of the bet) and messages
+5. The engine draws every frame; `update(seconds)` lets the game advance its moves at the set speed
+6. When nothing moves any more, the game asks `phase()` again and shows the matching buttons; back to step 1
+
+- **Decided:** the rules return events; the front-end shows them in order
+- **Decided:** a refused action changes nothing; the game shows a message, for example "You can't double now!"
+- **Decided:** a game plugs in through the trait `Game`: `start(engine)` creates the game once the window is open; `key_pressed(key, engine)` gets every key press; `clicked(position, engine)` gets every left click (in label units, a default that does nothing); `update(seconds, engine)` is called before every frame with the time since the last one
+- **Decided:** the engine draws `engine.objects`, a list of `Object`s (mesh, texture and transform, only numbers), and `engine.labels`, the texts on plates; the game fills both with what the rules say lies on the table
+- **Decided:** moves are short and snappy (slide 0.3 s, flip 0.15 s), so nobody has to wait; a key or a click beside the buttons finishes them at once. The speed setting will only multiply the seconds a game passes on
+- **Decided:** the texts of the graphic version come from Fluent files in the game's repo, one per language (`assets/lang/en.ftl`); the code only asks for names. German comes with the settings, as a second file. The console version keeps its own English texts in `console/text.rs`
+
+## Blackjack on the engine
+
+The graphic Blackjack shows the same game as the console version; the screens and keys come from the Blackjack concept. The mouse is the main way to play, and every button also has a key.
+
+| Screen | What it shows | Keys | State (Dec 20, 2026) |
+| --- | --- | --- | --- |
+| Main menu | Continue (with the save; dimmed without one), New game (leads to the name entry), Options, Statistics, Quit; over the table seen from outside. Replaces the welcome back screen | mouse; keys come with the screen | Feature 5 |
+| Start | "Welcome to the Casino" over the table; with a save "Welcome back Flo! You have 2340 chips." (any key continues, N starts a new game), without one the name entry | any key, N | Done; goes away with the main menu |
+| Name entry | “What’s your name?” and the typed name, up to 16 characters | typing and Enter; Esc goes back to the save (only when there is one) | Done |
+| Table: betting | Chips, the five bets, top right the settings, the table choice, quit and the stats box | 1 to 5 now; later click a chip then the same chip or the betting spot, Left and Right to select, Space or Enter to bet; T, I, Esc | Buttons done; chips in feature 4, part 2 |
+| Table: round | Dealer hand, player hands with totals, bets, the action buttons at the bottom left, the insurance question | H, S, D, R, P; Y or any key | Done |
+| Table choice | The opened tables as buttons, five per row, the current table green, “(Any Key) Back” below | 1 to 9, 0 | Done |
+| Statistics | Three labels side by side: names, this game, all time | any key goes back | Done |
+| Settings | Resolution, window mode, volume sliders, keys, language, speed, the big statistics; opened by the gear or Esc | mouse and keys | A first screen with only the statistics until feature 6 |
+| Quit question | “Main menu?” or “Desktop?”; in the middle of a round it says that the bet is lost | Q opens it; M and D answer | Done; “Main menu” leads to the start screen until feature 5; both save |
+| Game over | Summary of the game, new game or quit | N, any key | Done |
+
+```
++------------------------------------------------------------------+
+| Table 1 · 1000 chips                                  [Settings] |
+|  [Discard]        [card] [face down]        [Shoe]  [Tables]     |
+|                   Dealer (10)                       [Quit]       |
+|            [ Messages: You win 100 chips. ]         [Stats box]  |
+|                   [card] [card] (15)                             |
+|                      (o) betting spot, Bet 100                   |
+|         (20)  (40)  (100)  (200)  (300)   bet chips on the table |
+|  [Hit (H)] [Stand (S)] [Double (D)]                              |
+|  [Surrender (R)] [Split (P)]                                     |
++------------------------------------------------------------------+
+```
+
+The table screen, not to scale. Seen from the player's seat, the dealer's cards lie at the top between the discard pile and the shoe, the player's cards in front of the betting spot; the chips at the top left, settings, table choice, quit and the small stats box at the top right, the five bet chips on the table, the actions at the bottom left.
+
+- **Decided:** the dealer's second card lies face down until the dealer's turn
+- **Decided:** all texts stand on dark, half see-through plates with round corners; the plates are the buttons. A button stands for the key written on it, and a click presses that key. A lighter plate under the mouse; a click beside the buttons only finishes movement
+- **Decided:** keys that aren’t possible right now stay in their place and are dimmed; pressing one says why (“You can’t split now!”)
+- **Decided:** split hands lie side by side, centered in front of the player; the total and the bet of the active hand glow green, the other hands are dimmed. At the end every split hand shows its own result
+- **Decided:** the dealer shows card by card with a planned pause of 0.7 seconds (currently the graphic game pauses for 0.2 seconds after the card moves and 0.7 seconds after selected messages). Any key shows the rest at once and does nothing else. Shorten the graphic game's wait after playback from 3 seconds to 0.5 seconds. Any key can still skip the wait.
+- **Decided:** Blackjack starts with five 40 mm bet chips in a shallow arc. The chosen chip makes a short flight to the betting spot with a slight turn while the other four slide down together. When betting resumes, all five slide up together with a gentle bounce as the cards are collected. Blackjack controls the layout and timing. Hover lifts the chip with a pale white rim. Selection keeps it raised with a gold rim that brightens on hover.
+- **Decided:** Blackjack handles selection, including the previous bet or the next lower affordable bet at the same table. Changing tables clears the selection. Click the selected chip or the decorated double gold circle to place the bet. Only then do the rules check the amount. No double-click timer is needed.
+- **Decided:** the stats box shows rounds and win rate, the biggest win and the win streak (this game)
+- **Decided:** Esc and the gear open the settings; there is no Esc menu. T opens the table choice, I the big statistics, Q the quit question
+- **Decided:** the buttons of the questions also stand at the bottom left
+- **Decided:** the name entry’s cursor doesn’t blink, since labels center every line and a blinking cursor would shift the name
+- **Replaced:** Esc was to open a menu with Continue, Statistics, Settings and Quit
+- **Replaced:** bets were to be placed with 2D buttons first and with real 3D chips later; now the five bets lie as chips on the table in version 1 (feature 4, part 2), and the 2D bet keys go away then
+
+## Look and camera
+
+The player sits at the table opposite the dealer and sees it through their own eyes; the camera never moves.
+
+- **Decided:** real 3D models for the table, the cards, the chips and the shoe
+- **Decided:** one fixed camera at the player's seat, looking across the table at the dealer; the player can't move or turn it
+- **Decided:** the dealer is a person: an animated 3D character who deals, flips and collects; in version 1 a still placeholder figure, the animations come right after
+- **Decided:** a simple casino room surrounds the table, slightly blurred, so the eye stays on the table and the room needs few models
+- **Decided:** the style is colorful and stylized, in the spirit of the modern Super Mario Bros. games (an own look, no copied characters)
+- **Decided:** reference for the feel: the mobile game "Blackjack 17+4: Blackjackist" by KamaGames
+- **Decided:** the cards of a hand lie slightly overlapping, as in a casino: each card a bit to the right and away from the player, so the corner with the value stays visible
+- **Decided:** the shoe stands on the right (the dealer’s left), the discard pile on the left
+- **Decided:** the shoe becomes a transparent dealing shoe, as in a casino; the cards slide out at its front bottom. It needs transparent drawing (blending), which comes with the look
+- **Replaced:** the camera was view B, “closer” (chosen from three rendered views). It moves a little further back and looks down more steeply, chosen with rendered views in feature 7; until then the code keeps view B
+- **Replaced:** the player's chips were to lie as real stacks in front of them. Now they are a number at the top left, and only the five bet chips (and the bet in the betting spot) lie on the table
+- **Note:** cards, chips and the table are simple shapes (a thin box, a flat cylinder, a curved table top); most of their look comes from their images (textures) and the light
+- **Note:** the dealer needs a skeleton and animations (skeletal animation), and the engine must be able to play them; this is the biggest single part of the look
+- **Note:** the cards still look slightly soft and their edges a little jagged. For the look: sharper mipmaps (`FilterType::Lanczos3` instead of `Triangle`), a small LOD bias in the shader (`textureSampleBias`, about -0.5), smoothing of the edges (MSAA), and the camera and card size tuned with the table layout
+- **Open:** the main menu shows the table from the outside, so it needs a second camera view; whether the picture glides to the seat or cuts is decided with feature 5
+- **Open:** where the dealer character and its animations come from (see Art)
+
+### Wishes for the finished look
+
+Input from Dec 19, 2026. It is inspiration, not a template: an own look with the own textures (felt and wood in `assets/textures/` of the Blackjack repo), nothing is copied. Two screenshots of the reference game show the mood (the table from the seat, the main menu scene); they stay outside the repos.
+
+- **Wish:** the table is a real half-round Blackjack table: the straight side at the dealer, the round side at the player, a wooden frame, a padded rim around it, felt on top with printed lettering and a betting spot in front of the player
+- **Wish:** the shoe is a transparent, slanted dealing shoe, the discard pile lies in a transparent holder; the dealer has a chip tray in front of them
+- **Wish:** the dealer sits behind the table, between the discard holder and the shoe, with the hands on the table
+- **Wish:** the game starts with a main menu over the table seen from the outside
+- **Note:** the print on the felt can name the real rules: Blackjack pays 3 to 2, the dealer draws to 16 and stands on all 17s, insurance pays 2 to 1
+- **Decided:** the camera moves back a little and looks down slightly more steeply, so the table’s shape can be seen. How much of the dealer is in the picture doesn’t matter; cards that are easy to read come first
+- **Decided:** the felt keeps the color of its texture (silky, golden cloth), it isn’t tinted
+- **Decided:** the main menu holds Continue, New game, Options, Statistics and Quit; Continue uses the save and is dimmed without one
+- **Wish:** the five bets lie on the table as chips. With the mouse a click chooses one (it glows) and a click on the selected chip or the betting spot places it. With the keyboard 1 to 5 stay as they are (one press places the bet); in addition Left and Right cycle through the chips and Space or Enter places the selected bet. The engine reports Left and Right (`Key` in `input.rs`)
+- **Wish:** the buttons for hit, stand, double, surrender and split are at the bottom left, without any extras like autosplit
+- **Replaced:** Feature 3 animated only the result numbers. Feature 4, part 2 keeps those numbers and adds moving chips.
+- **Decided:** Blackjack positions chips beside each other for doubles and with their hands for splits, keeping the original betting circle. Chips slide to the player on wins and pushes, to the dealer on losses and surrender. Blackjack uses gold for Last Chance and purple for insurance so it stands out from the white betting chip. Insurance gets a separate spot if space allows.
+- **Note:** the green number is the win alone (for example 100); the total gets the bet back at the same moment. A push shows no number
+- **Wish, later (a lot of work):** the player gets hands that are only visible during an animation: they throw the chip into the betting spot and make the casino hand signals (tapping the table for hit, waving the flat hand for stand, and so on). It needs the same skeletal animation as the dealer, so it comes after the dealer
+
+## Art
+
+The card art for version 1 is done; the rest of version 1 uses simple placeholder shapes. Where the final art comes from is still open.
+
+### Assets in version 1
+
+All game assets live in the Blackjack repo under `assets/` (the engine knows no game art). Sources and licenses are in `assets/CREDITS.md`.
+
+- `cards/`: 53 card images, 750 × 1050 PNG, transparent background, rounded corners; named like the code (`two_hearts.png` … `ace_spades.png`, `back.png`). Made by Florian from 11 parts generated with Nano Banana 3 (openly marked as AI art) and put together by `cards/build_cards.py`. Face cards in the logo look: king as ruler, queen as scientist, jack as soldier
+- `chips/`: five transparent PNGs for the bet chips, prepared for feature 4, part 2. Blackjack draws five discs during betting. The buttons still place bets.
+- `fonts/Fredoka-Variable.ttf`: the font (SIL Open Font License), used for the values on the cards
+- `fonts/Fredoka-Medium.ttf`: the same font in one fixed weight (500), used for all texts in the graphic version; `fontdue` can’t choose a weight from a variable font. Made with `fonttools varLib.instancer Fredoka-Variable.ttf wght=500 wdth=100 --update-name-table -o Fredoka-Medium.ttf`
+- `textures/table-wood.jpg` (table edge) and `textures/table-textil.jpg` (table top): 1K photo textures from Poly Haven, CC0; placeholders for the final stylized look
+- `lang/en.ftl`: all texts of the graphic version in English
+- Nothing else is downloaded: chips, table shape, shoe and a still dealer figure are simple shapes, built in code or in Blender
+- Later: the faces of the face cards (above all queen and jack) become more realistic
+
+- **Decided:** For feature 4, part 2, build the chip shapes in code with rounded edges, a slightly raised rim and a shallow recess in the center. Blackjack supplies the artwork and bet values.
+
+### Sources to look at
+
+Prices come from the shop listings found on Dec 15, 2026.
+
+| Source | What it is | Cost | License |
+| --- | --- | --- | --- |
+| [Kenney Playing Cards Pack](https://kenney.nl/assets/playing-cards-pack) | 2D pixel-art cards, 270+ images | free | CC0 |
+| [Poly Haven](https://polyhaven.com/license) | Textures (wood, cloth), lighting (HDRIs), 3D models | free | CC0 |
+| [Mixamo (Adobe)](https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html) | Rigged 3D characters and animations; rigs own humanoid characters automatically | free with an Adobe ID | royalty free in commercial games, as long as the files are part of the game |
+| [Ultimate 3D-Playing card asset pack (itch.io)](https://aarnituli.itch.io/card-game-asset-pack) | 3D cards with 52 faces, 2 backs, chips | from $3.50 | see page |
+| [Poker Chips (CGTrader)](https://www.cgtrader.com/3d-models/sports/game/casino-chip-3d-model-green-poker-chip) | 3D chips in 5 colors | $4.99 | royalty free |
+| [Poker Chips and Playing Cards Bundle (CGTrader)](https://www.cgtrader.com/3d-model-packs/poker-chips-and-playing-cards-bundle) | 3D card deck and chips | $10 | royalty free |
+| [PBR Assets – Casino Tables (Unity Asset Store)](https://marketplace.unity.com/packages/3d/props/interior/pbr-assets-casino-tables-178748) | 3 tables, chips, cards, dice | $18 | Unity standard EULA; the page says not for gambling games |
+| [Fab (Epic)](https://www.fab.com/cla) | Large marketplace for 3D assets | varies | Fab Standard License, usable in any engine |
+| [Nano Banana 3 (Google)](https://blog.google/innovation-and-ai/models-and-research/gemini-models/nano-banana-3/) | AI images: card faces and backs, chip and table textures (2D only, no 3D models) | in the Gemini app | [Google claims no ownership](https://ai.google.dev/terms); AI art must be disclosed on Steam |
+
+- **Decided:** a colorful, stylized look (see Look and camera); all art must fit this one style
+- **Decided:** only art whose license allows selling the game on Steam
+- **Note:** some casino packs exclude gambling games, even simulated ones
+- **Open:** own work, bought packs, free packs, AI images, or a mix; the stylized look narrows the choice (realistic packs won't fit). The final table gets stylized, tileable textures (for example made with Nano Banana in the same style words as the cards) or plain colors, since the soft, glossy toy look comes mostly from shapes and light
+
+## Sound and music
+
+The game has sound effects and classical or jazz music; the settings have three volume sliders: overall, music and game sounds. Audio comes after version 1.
+
+| Moment | Rule events | Slider | Source to look at |
+| --- | --- | --- | --- |
+| A card is dealt or drawn | Dealt, Hit, Doubled, DealerDraws | Game sounds | [Kenney Casino Audio](https://kenney.nl/assets/casino-audio) (CC0, 50 files) |
+| A card flips | DealerReveals | Game sounds | Kenney Casino Audio |
+| The shoe is shuffled | Reshuffled | Game sounds | Kenney Casino Audio |
+| Chips are placed | BetPlaced, Doubled, InsuranceTaken | Game sounds | Kenney Casino Audio |
+| Chips are paid out or taken | HandSettled, InsuranceWon, InsuranceLost | Game sounds | Kenney Casino Audio |
+| A hand splits | Split | Game sounds | Kenney Casino Audio |
+| A hand is finished | Stood, Bust, TwentyOne | Game sounds | open |
+| Blackjack | BlackjackSettled | Game sounds | a short jingle; [Kenney Music Jingles](https://kenney.nl/assets/music-jingles) (CC0, 85 files) |
+| Buttons and menus | (UI, no rule event) | Game sounds | [Kenney UI sounds](https://opengameart.org/node/12394) (CC0, 51 files) |
+| Music | – | Music | Classical: public domain recordings from [Musopen](https://musopen.org/); jazz: open |
+
+- **Decided:** sound effects and music; no casino murmur in the background
+- **Decided:** every sound belongs to a moment the rules already report as an event, so the engine plays it together with the matching movement
+- **Decided:** three volume sliders: overall, music, game sounds
+- **Decided:** the music goes towards classical and/or jazz
+- **Note:** old classical pieces are free, but most recordings of them are not; only recordings released for free use (like Musopen's) can go into the game
+- **Open:** where jazz music comes from (free libraries, bought, commissioned)
+
+## Version 1 and later
+
+Version 1 is the smallest engine that runs the whole Blackjack game with simple placeholder art. Real art, sound and Steam come after.
+
+**Version 1 – build order**
+
+1. Done: a window opens on Linux, runs frames and closes cleanly
+2. Done: the 3D foundation: wgpu, shader, meshes, the fixed camera at the player's seat, depth, a place (transform) for every object; light waits for the look
+3. Done (Dec 19, 2026): feature 1, the cards on the table: the 53 card images as real cards with face and back, at the dealer’s and the player's places
+4. Done (Dec 19, 2026): feature 2, one round of Blackjack. Part 1: whole rounds with the keys of the console version, insurance, Last chance, the question about a smaller table, game over and saving; chips, bets, totals and messages as text. Part 2 (only the Blackjack repo): the start with welcome back or name entry, the table choice (T) and the statistics (I)
+5. Done (Dec 19, 2026): feature 3, movement: cards slide out of the shoe and flip at their places, the hole card flips at the reveal, cards are collected to the discard pile, the result numbers glide out of the bet; any key finishes the movement
+6. Feature 4, the mouse and the new table screen, in two parts:
+   - Part 1 (done Dec 20, 2026): the mouse in the engine, buttons on every screen, the new layout, the first settings screen and the quit question
+   - Part 2 (in progress): the five bets as 3D chips on the table (a click chooses one and it glows, a click on the selected chip or the betting spot places it; 1 to 5 place a bet at once; Left and Right cycle through the chips, Space or Enter confirms a selection). The engine reports clicks on 3D objects and the Left and Right keys. Blackjack handles selection and wraparound
+7. **Open (proposal):** feature 5, the main menu over the table seen from outside (Continue, New game, Options, Statistics, Quit); it replaces the welcome back screen
+8. **Open (proposal):** feature 6, the settings file (TOML): keys, language with German, speed, resolution and window mode; the big statistics
+9. **Open (proposal):** feature 7, the look: the half-round table (wood frame, padded rim, the felt texture untinted, with print and betting spot), the new camera chosen from rendered views, the transparent shoe and discard holder (blending), the dealer’s chip tray, light, a still placeholder dealer and the room
+10. Then the same build on Windows
+
+**Later versions** (Open: order and content)
+
+- Real art: card faces, card back, chips, table, the casino room; the dealer as an animated character
+- Sound effects and music with their volume sliders
+- Controller and Steam Deck
+- Steam: achievements from the statistics, Steam Cloud for the save files
+- For Solitaire: card piles, drag and drop, undo, one deck without a cut card
+- **Decided:** version 1 is the smallest engine that runs Blackjack; everything else comes later
+- **Decided:** version 1 is a playable game with cards and chips; it doesn't have to be perfect. Placeholder art, a still dealer figure and no sound are fine
+
+## Platforms and Steam
+
+The engine runs on Windows and Linux from version 1; Steam features come in a later version.
+
+- **Decided:** Windows and Linux; players get the compiled game and don't need Rust
+- **Decided:** no real money; chips are never sold
+- **Decided:** the 3D view fits any window size; labels are planned for 1920 × 1080 and scaled to the window, as big as possible and in its middle
+- **Open:** fullscreen and fixed resolutions (they come with the settings)
+- **Open:** a native Linux build, or Linux and Steam Deck players run the Windows version through Proton
+- **Open:** controller and Steam Deck support
+- **Open:** which Steam achievements (the statistics are already counted) and Steam Cloud for `save.json` and `stats.json`
+
+Notes from the Blackjack concept: the Steam Direct fee is $100 per game, paid back once the game earns $1,000. Simulated gambling with free chips is allowed, but it raises the age rating.
+
+## Open questions
+
+The big choices are made: the engine is built on winit and wgpu, 2.5D means 3D models seen from one fixed camera, settings are TOML, texts are Fluent. These questions are still open.
+
+| # | Question | Options | Proposal |
+| --- | --- | --- | --- |
+| 1 | Where the dealer character and its animations come from | Mixamo (free); a bought character; own model in Blender | Open |
+| 2 | Where the final art comes from | See Art | Open |
+| 3 | Where jazz music comes from | Free libraries, bought, commissioned | Open |
+| 4 | How the main menu reaches the seat | The picture glides to the seat, or cuts | Decided with feature 5 |
+| 5 | Window modes | Windowed, fullscreen, a few fixed sizes | Comes with the settings; the scaling is decided |
+| 6 | Controller and Steam Deck | Yes or no, and when | Later version |
+| 7 | Where the card types live | In the Blackjack library; in the engine; in a small crate `cards` | A small crate `cards` without graphics, when Solitaire starts |
+| 8 | Steam features | Which achievements; Steam Cloud for the save files | Later version |
+| 9 | Pinning the engine version | Branch `main`, or git tags | Git tags, once a game should stay stable |
+
+## Code (Dec 21, 2026)
+
+Cargo package `loadoutlab-engine`, a library, edition 2024, `publish = false` (used as a git dependency, never published on crates.io). Crates: `winit` 0.30 (`ApplicationHandler`), `wgpu` 31, `pollster` 1, `bytemuck` 1, `glam` 0.34 (camera functions live in `glam::camera`), `image` 0.25 (png only), `fontdue` 0.9, `fluent-bundle` 0.16, `unic-langid` 0.9.
+
+| File | What it holds |
+| --- | --- |
+| `src/lib.rs` | The public API (`Game`, `run`, `Engine`, `Key`, `Label`, `Anchor`, `MeshId`, `Object`, `Pose`, `Move`, `Mover`, `ease_in_out`, `TextureId`, `Texts`, `TextValue`, `glam` re-exported); `run<G: Game>(title)` opens the window and runs the event loop; frame time is capped at 0.1 s so nothing jumps after a pause |
+| `src/input.rs` | `Key`: `Char(char)` as typed (follows the keyboard layout; Space is `Char(' ')`), `Enter`, `Escape`, `Backspace`, `ArrowLeft`, `ArrowRight`; other keys are never reported |
+| `src/engine.rs` | `Engine` with `objects` and `labels`; `load_texture`, `text_texture`, `white`, `rectangle`, `cuboid`, `rounded_disc`, `set_camera`, `load_font`, `screen_position`, `label_width`, `label_size`, `mouse`, `label_at`, `close` |
+| `src/object.rs` | `Object`: mesh, texture, transform (`Mat4`); only data |
+| `src/motion.rs` | `Pose` (position, rotation; `between` with lerp and slerp), `Move` (target, seconds, an optional lift as an arc), `Mover` (a queue of moves; `update`, `finish`, `is_moving`), `ease_in_out` (smoothstep) |
+| `src/label.rs` | `Label` (text with `\n`, position, anchor, size, color, plate) and `Anchor`; units are a 1920 × 1080 screen, (0, 0) top left |
+| `src/font.rs` | `Font`: outlines and a 2048 × 2048 atlas, letters drawn the first time they are needed; no kerning |
+| `src/overlay.rs` | Draws the labels after the 3D pass: plates with round corners, then the letters on whole pixels, every line centered, alpha blending |
+| `src/texts.rs` | `Texts`: a Fluent bundle; `load`, `get`, `with`; a missing name shows the name itself |
+| `src/texture.rs` | Textures as `Rgba8UnormSrgb` with all mipmap levels (`FilterType::Triangle`); linear sampler, anisotropy 16 |
+| `src/mesh.rs` | `Vertex` (position, uv, color), `Mesh` with `u16` indices; `rectangle` lies flat on the table, `cuboid` stands on it (each side darker than the top, a stand-in for light) |
+| `src/camera.rs` | Meters, x right, y up, z towards the player, the table top’s middle at (0, 0, 0); fov 45°, near 0.05 m, far 20 m |
+| `src/renderer.rs` | Surface, device (`Features::IMMEDIATES`, 64 bytes for one `Mat4` per draw), depth buffer `Depth32Float`, back-face culling, room color dark brown |
+| `src/shaders/mesh.wgsl` | Camera uniform, texture and sampler, transform as an immediate; cuts away pixels with alpha below 0.5 (the round card corners) |
+| `src/shaders/overlay.wgsl` | Letters from the atlas, round plate corners faded over one pixel |

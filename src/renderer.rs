@@ -135,6 +135,11 @@ impl Renderer {
         )
     }
 
+    /// Use the same font for labels and text on 3D surfaces.
+    pub(crate) fn text_image(&self, text: &str, color: [u8; 3]) -> Option<RgbaImage> {
+        self.overlay.font()?.text_image(text, color)
+    }
+
     /// Takes the font for all labels from the bytes of a font file.
     pub fn set_font(&mut self, bytes: &[u8]) -> io::Result<()> {
         let font = Font::new(&self.device, &self.texture_layout, &self.sampler, bytes)?;

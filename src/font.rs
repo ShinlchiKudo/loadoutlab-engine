@@ -44,6 +44,44 @@ pub struct Font {
 }
 
 impl Font {
+    /// Rasterizes one short line, with two transparent pixels around the ink.
+    pub(crate) fn text_image(&self, text: &str, color: [u8; 3]) -> Option<image::RgbaImage> {
+        let mut glyphs = Vec::new();
+        let mut pen = 0.0_f32;
+
+        for c in text.chars() {
+            let (m, coverage) = self.outlines.rasterize(c, 96.0);
+            let x = pen.round() as i32 + m.xmin;
+            let y = -m.ymin - m.height as i32;
+            pen += m.advance_width;
+            if m.width > 0 && m.height > 0 {
+                glyphs.push((x, y, m, coverage));
+            }
+        }
+
+        let left = glyphs.iter().map(|g| g.0).min()?;
+        let top = glyphs.iter().map(|g| g.1).min()?;
+        let right = glyphs.iter().map(|g| g.0 + g.2.width as i32).max()?;
+        let bottom = glyphs.iter().map(|g| g.1 + g.2.height as i32).max()?;
+
+        let [r, g, b] = color;
+        let mut image = image::RgbaImage::from_pixel(
+            (right - left + 4) as u32,
+            (bottom - top + 4) as u32,
+            image::Rgba([r, g, b, 0]),
+        );
+
+        for (x, y, m, coverage) in glyphs {
+            for (i, alpha) in coverage.into_iter().enumerate() {
+                let col = (x - left + 2) as u32 + (i % m.width) as u32;
+                let row = (y - top + 2) as u32 + (i / m.width) as u32;
+                let pixel = image.get_pixel_mut(col, row);
+                pixel[3] = pixel[3].max(alpha);
+            }
+        }
+        Some(image)
+    }
+
     /// Reads the font file and creates the empty atlas.
     pub fn new(
         device: &wgpu::Device,

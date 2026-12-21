@@ -99,6 +99,11 @@ pub struct Overlay {
 }
 
 impl Overlay {
+    /// Borrows the loaded font without changing the label atlas.
+    pub(crate) fn font(&self) -> Option<&Font> {
+        self.font.as_ref()
+    }
+
     /// Prepares the pipeline; the labels appear once there is a font.
     pub fn new(
         device: &wgpu::Device,

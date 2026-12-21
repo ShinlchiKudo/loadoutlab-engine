@@ -13,6 +13,8 @@ pub enum Key {
     Enter,
     Escape,
     Backspace,
+    ArrowLeft,
+    ArrowRight,
 }
 
 /// Turns winit's key into the engine's `Key`; `None` for keys no game uses yet.
@@ -24,6 +26,8 @@ pub(crate) fn key_from(key: &WinitKey) -> Option<Key> {
         WinitKey::Named(NamedKey::Enter) => Some(Key::Enter),
         WinitKey::Named(NamedKey::Escape) => Some(Key::Escape),
         WinitKey::Named(NamedKey::Backspace) => Some(Key::Backspace),
+        WinitKey::Named(NamedKey::ArrowLeft) => Some(Key::ArrowLeft),
+        WinitKey::Named(NamedKey::ArrowRight) => Some(Key::ArrowRight),
         _ => None,
     }
 }
