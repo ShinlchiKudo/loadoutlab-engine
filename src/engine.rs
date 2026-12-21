@@ -24,7 +24,7 @@ pub struct Engine {
     meshes: Vec<Mesh>,
     /// All textures; a `TextureId` is a place in this list. Number 0 is plain white.
     textures: Vec<Texture>,
-    /// Everything that is drawn, in any order (the depth buffer sorts it out).
+    /// Solid surfaces draw first. Text textures blend over them in list order.
     pub objects: Vec<Object>,
     /// All texts on the screen, drawn over the table in this order (the last one on top).
     /// They need a font, see `load_font`.
@@ -66,7 +66,8 @@ impl Engine {
     pub fn text_texture(&mut self, text: &str, color: [u8; 3]) -> Option<(TextureId, f32)> {
         let image = self.renderer.text_image(text, color)?;
         let aspect = image.width() as f32 / image.height() as f32;
-        let texture = self.renderer.create_texture(text, image);
+        let mut texture = self.renderer.create_texture(text, image);
+        texture.blend = true;
         self.textures.push(texture);
         Some((TextureId(self.textures.len() - 1), aspect))
     }

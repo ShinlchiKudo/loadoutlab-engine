@@ -64,6 +64,11 @@ Unless you explicitly state otherwise, any contribution intentionally submitted 
 
 ## Changelog
 
+### Unreleased
+
+- Text textures blend over solid surfaces so partially covered pixels soften the edges of letters
+- Ordinary meshes sample slightly finer texture detail when viewed at a distance
+
 ### 2026-12-21: Rounded discs and text on 3D objects
 
 - `Engine::rounded_disc` builds a reusable shape with a rounded rim and a shallow recess

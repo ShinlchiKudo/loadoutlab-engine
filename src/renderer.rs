@@ -57,6 +57,7 @@ pub struct Renderer {
 
     /// The recipe for drawing meshes: which shader, which corner layout, which output format.
     pipeline: wgpu::RenderPipeline,
+    text_pipeline: wgpu::RenderPipeline,
 
     /// Draws the labels over the finished 3D picture.
     overlay: Overlay,
@@ -99,8 +100,8 @@ impl Renderer {
             create_camera_binding(&device, &camera);
         let texture_layout = texture::create_layout(&device);
         let sampler = texture::create_sampler(&device);
-        let pipeline =
-            create_mesh_pipeline(&device, config.format, &camera_layout, &texture_layout);
+        let (pipeline, text_pipeline) =
+            create_mesh_pipelines(&device, config.format, &camera_layout, &texture_layout);
         let overlay = Overlay::new(&device, config.format, &texture_layout);
         Self {
             surface,
@@ -114,6 +115,7 @@ impl Renderer {
             texture_layout,
             sampler,
             pipeline,
+            text_pipeline,
             overlay,
         }
     }
@@ -263,14 +265,19 @@ impl Renderer {
                 }),
                 ..Default::default()
             });
-            pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
-            // The depth buffer decides what lies on top, so the order doesn't matter.
-            for object in objects {
-                // The object's texture (group 1) and its place (the immediates).
-                pass.set_bind_group(1, textures[object.texture.0].bind_group(), &[]);
-                pass.set_immediates(0, bytemuck::bytes_of(&object.transform));
-                meshes[object.mesh.0].draw(&mut pass);
+            // Blend letters only after the surface behind them has written its depth.
+            for (blend, pipeline) in [(false, &self.pipeline), (true, &self.text_pipeline)] {
+                pass.set_pipeline(pipeline);
+                for object in objects {
+                    let texture = &textures[object.texture.0];
+                    if texture.blend != blend {
+                        continue;
+                    }
+                    pass.set_bind_group(1, texture.bind_group(), &[]);
+                    pass.set_immediates(0, bytemuck::bytes_of(&object.transform));
+                    meshes[object.mesh.0].draw(&mut pass);
+                }
             }
         }
         // The labels come last, in a render pass of their own without a depth buffer.
@@ -282,13 +289,13 @@ impl Renderer {
     }
 }
 
-/// Builds the render pipeline for the meshes: loads the shader and says how to draw.
-fn create_mesh_pipeline(
+/// Solid surfaces and text share the same vertex format and camera.
+fn create_mesh_pipelines(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     camera_layout: &wgpu::BindGroupLayout,
     texture_layout: &wgpu::BindGroupLayout,
-) -> wgpu::RenderPipeline {
+) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
     // include_wgsl! puts the shader file into the program when it is compiled.
     let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/mesh.wgsl"));
     // The layout lists the data the shader reads: bind group 0 is the camera, bind group 1
@@ -298,46 +305,52 @@ fn create_mesh_pipeline(
         bind_group_layouts: &[Some(camera_layout), Some(texture_layout)],
         immediate_size: IMMEDIATE_SIZE,
     });
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("mesh"),
-        layout: Some(&layout),
-        // The vertex shader reads the corners from one vertex buffer of `Vertex`.
-        vertex: wgpu::VertexState {
-            module: &shader,
-            entry_point: Some("vs_main"),
-            compilation_options: Default::default(),
-            buffers: &[Some(Vertex::layout())], // new in wgpu 31
-        },
-        // Every 3 corners make one triangle. Triangles seen from behind are skipped
-        // (back-face culling), so a card only shows the side that faces the camera.
-        primitive: wgpu::PrimitiveState {
-            cull_mode: Some(wgpu::Face::Back),
-            ..Default::default()
-        },
-        // Depth: a pixel is only drawn when it is nearer than what is already there.
-        depth_stencil: Some(wgpu::DepthStencilState {
-            format: DEPTH_FORMAT,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(wgpu::CompareFunction::Less),
-            stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
-        }),
-        // One sample per pixel, no smoothing of the edges.
-        multisample: wgpu::MultisampleState::default(),
-        // The fragment shader colors the pixels and writes into the surface's format.
-        fragment: Some(wgpu::FragmentState {
-            module: &shader,
-            entry_point: Some("fs_main"),
-            compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState {
-                format,
-                blend: Some(wgpu::BlendState::REPLACE),
-                write_mask: wgpu::ColorWrites::ALL,
-            })],
-        }),
-        multiview_mask: None,
-        cache: None,
-    })
+    let build = |entry: &str, blend: wgpu::BlendState, write_depth: bool| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(entry),
+            layout: Some(&layout),
+            // The vertex shader reads the corners from one vertex buffer of `Vertex`.
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(Vertex::layout())], // new in wgpu 31
+            },
+            // Every 3 corners make one triangle. Triangles seen from behind are skipped
+            // (back-face culling), so a card only shows the side that faces the camera.
+            primitive: wgpu::PrimitiveState {
+                cull_mode: Some(wgpu::Face::Back),
+                ..Default::default()
+            },
+            // Depth: a pixel is only drawn when it is nearer than what is already there.
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(write_depth),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            // One sample per pixel, no smoothing of the edges.
+            multisample: wgpu::MultisampleState::default(),
+            // The fragment shader colors the pixels and writes into the surface's format.
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(blend),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    (
+        build("fs_main", wgpu::BlendState::REPLACE, true),
+        build("fs_text", wgpu::BlendState::ALPHA_BLENDING, false),
+    )
 }
 
 /// Puts the camera's matrix on the graphics card and describes how the shader reads it.

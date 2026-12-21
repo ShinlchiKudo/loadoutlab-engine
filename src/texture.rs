@@ -9,6 +9,8 @@ pub struct TextureId(pub(crate) usize);
 
 /// An image on the graphics card, ready for the shader.
 pub struct Texture {
+    /// Text needs the coverage of each glyph edge, even below half opacity.
+    pub(crate) blend: bool,
     /// The image and how to read it, plugged in the way the shader expects (`@group(1)`).
     bind_group: wgpu::BindGroup,
 }
@@ -93,7 +95,10 @@ impl Texture {
                 },
             ],
         });
-        Self { bind_group }
+        Self {
+            bind_group,
+            blend: false,
+        }
     }
 
     /// The texture, ready to be set with `set_bind_group(1, ...)`.

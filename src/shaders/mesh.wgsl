@@ -50,11 +50,19 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 // Runs once per pixel inside a triangle and returns its color.
 @fragment
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let texel = textureSample(object_texture, object_sampler, in.uv);
+    // Favor a slightly sharper mip level for fine details on small card faces.
+    let texel = textureSampleBias(object_texture, object_sampler, in.uv, -0.3);
     // See-through pixels, like the round corners of a card, are cut away.
     if texel.a < 0.5 {
         discard;
     }
     // The texture's color, tinted by the corner's color (white keeps it as it is).
     return vec4<f32>(texel.rgb * in.color, 1.0);
+}
+
+// Keep fractional glyph coverage so the chip shows through along the edges.
+@fragment
+fn fs_text(in: VertexOutput) -> @location(0) vec4<f32> {
+    let texel = textureSample(object_texture, object_sampler, in.uv);
+    return vec4<f32>(texel.rgb * in.color, texel.a);
 }
