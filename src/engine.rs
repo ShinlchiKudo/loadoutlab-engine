@@ -61,6 +61,13 @@ impl Engine {
         Ok(TextureId(self.textures.len() - 1))
     }
 
+    /// Loads a transparent print to blend over a solid surface.
+    pub fn load_decal(&mut self, path: impl AsRef<Path>) -> Result<TextureId, image::ImageError> {
+        let id = self.load_texture(path)?;
+        self.textures[id.0].blend = true;
+        Ok(id)
+    }
+
     /// Creates a texture for one short line and returns its width divided by its height.
     /// Returns None without a font or visible glyphs. Reuse the result across frames.
     pub fn text_texture(&mut self, text: &str, color: [u8; 3]) -> Option<(TextureId, f32)> {
@@ -121,6 +128,20 @@ impl Engine {
     /// (1920 x 1080, see label.rs). So a label can stand next to a card.
     pub fn screen_position(&self, point: Vec3) -> Vec2 {
         self.renderer.screen_position(point)
+    }
+
+    /// Returns the visible point at a world height in meters, given label coordinates.
+    /// Returns None if the ray misses the horizontal plane within the camera range.
+    pub fn point_at_height(&self, point: Vec2, height: f32) -> Option<Vec3> {
+        self.renderer.point_at_height(point, height)
+    }
+
+    /// Creates an opaque, single-color texture from sRGB bytes. Reuse its ID across frames.
+    pub fn solid_texture(&mut self, [r, g, b]: [u8; 3]) -> TextureId {
+        let pixel = RgbaImage::from_pixel(1, 1, Rgba([r, g, b, 255]));
+        let texture = self.renderer.create_texture("solid color", pixel);
+        self.textures.push(texture);
+        TextureId(self.textures.len() - 1)
     }
 
     /// How wide a label is, its plate included, in the units of the labels.

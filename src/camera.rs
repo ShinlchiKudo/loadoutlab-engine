@@ -49,6 +49,19 @@ impl Camera {
         self.aspect = width as f32 / height as f32;
     }
 
+    /// Intersects the visible ray at normalized screen coordinates with y = height.
+    pub(crate) fn point_at_height(&self, x: f32, y: f32, height: f32) -> Option<Vec3> {
+        let inverse = self.view_projection().inverse();
+        let near = inverse.project_point3(Vec3::new(x, y, 0.0));
+        let far = inverse.project_point3(Vec3::new(x, y, 1.0));
+        let direction = far - near;
+        if direction.y.abs() < 1e-6 {
+            return None;
+        }
+        let t = (height - near.y) / direction.y;
+        (0.0..=1.0).contains(&t).then(|| near + direction * t)
+    }
+
     /// The matrix that turns a point at the table into a point on the screen.
     pub fn view_projection(&self) -> Mat4 {
         // View: moves the world so that the eye sits in the middle, looking ahead.
@@ -58,5 +71,23 @@ impl Camera {
         let projection = rh::proj::directx::perspective(self.fov_y, self.aspect, NEAR, FAR);
         // Read from right to left: first the view, then the projection.
         projection * view
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn screen_ray_recovers_world_point_after_resize() {
+        let mut camera = Camera::new(1280, 720);
+        for (width, height) in [(1280, 720), (900, 900), (2560, 1080)] {
+            camera.resize(width, height);
+            let world = Vec3::new(-0.1, 0.004, 0.17);
+            let screen = camera.view_projection().project_point3(world);
+            let hit = camera.point_at_height(screen.x, screen.y, world.y).unwrap();
+            assert!(hit.distance(world) < 1e-5);
+            assert!(camera.point_at_height(0.0, 0.0, 1.0).is_none());
+        }
     }
 }

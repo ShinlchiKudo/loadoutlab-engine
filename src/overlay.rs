@@ -42,7 +42,7 @@ impl Area {
     }
 
     /// From units to pixels.
-    fn to_pixels(self, units: Vec2) -> Vec2 {
+    pub(crate) fn to_pixels(self, units: Vec2) -> Vec2 {
         units * self.scale + self.offset
     }
 

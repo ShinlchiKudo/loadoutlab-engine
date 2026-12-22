@@ -27,7 +27,8 @@ Works today:
 - A window and frame loop (on Linux; Windows isn't tested yet)
 - 3D drawing with one fixed camera, depth and textures (PNG)
 - Rounded discs with a recessed face and a closed base
-- Text on 3D surfaces using the loaded font
+- Transparent artwork and text on 3D surfaces using the loaded font
+- Screen picking on horizontal planes so each game can test its own shapes
 - Text on the screen, on plates with round corners, at the same spot in every window size
 - Texts from language files (Fluent), so a game can be translated
 - Keyboard input that follows the keyboard layout, including the Left and Right arrow keys
@@ -37,7 +38,6 @@ Works today:
 Still to come:
 
 - Light, and models loaded from files (glTF)
-- Clicking 3D objects on the table
 - A settings file (TOML), with keys that can be changed and the language
 
 Later: animated characters, sound and music, controller support and Steam features.
@@ -66,6 +66,8 @@ Unless you explicitly state otherwise, any contribution intentionally submitted 
 
 ### Unreleased
 
+- `Engine::point_at_height` converts screen coordinates into a visible point on a horizontal plane
+- `Engine::load_decal` blends transparent artwork over solid surfaces and `Engine::solid_texture` creates a single-color texture
 - Text textures blend over solid surfaces so partially covered pixels soften the edges of letters
 - Ordinary meshes sample slightly finer texture detail when viewed at a distance
 

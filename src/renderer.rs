@@ -149,6 +149,14 @@ impl Renderer {
         Ok(())
     }
 
+    /// Converts label units back to camera coordinates before intersecting the plane.
+    pub(crate) fn point_at_height(&self, point: Vec2, height: f32) -> Option<Vec3> {
+        let pixels = self.area().to_pixels(point);
+        let x = 2.0 * pixels.x / self.config.width as f32 - 1.0;
+        let y = 1.0 - 2.0 * pixels.y / self.config.height as f32;
+        self.camera.point_at_height(x, y, height)
+    }
+
     /// Where a point at the table appears on the screen, in the units of the labels.
     pub fn screen_position(&self, point: Vec3) -> Vec2 {
         // The camera's matrix gives -1 to 1 in both directions, with y pointing up;
