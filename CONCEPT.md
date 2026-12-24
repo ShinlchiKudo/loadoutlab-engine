@@ -1,8 +1,8 @@
 # Loadout Lab Engine – Concept
 
-Dec 23, 2026 · Florian Schörgenhuber
+Dec 25, 2026 · Florian Schörgenhuber
 
-Version 1 is built up to feature 4, part 1 (Dec 20, 2026): the cards, whole rounds of Blackjack, movement and the mouse work. Feature 4, part 2 is underway. The engine reports Left and Right (4.2.1). The engine builds rounded discs (4.2.2). The five chips show the current bets with smoother lettering (4.2.3c). The stitched gold oval is in place on black Jacquard cloth (4.2.4). Chip selection (4.2.5) now includes interruptible selection animations (4.2.6). A visual check in regular play is pending.
+Version 1 is built up to feature 4, part 1 (Dec 20, 2026): the cards, whole rounds of Blackjack, movement and the mouse work. Feature 4, part 2 is underway. The engine reports Left and Right (4.2.1). The engine builds rounded discs (4.2.2). The five chips show the current bets with smoother lettering (4.2.3c). The stitched gold oval is in place on black Jacquard cloth (4.2.4). Chip selection (4.2.5) now includes interruptible selection animations (4.2.6). The developer checked the chips in regular play on Windows and was happy with them (Dec 24, 2026). The chosen chip now flies to the betting spot and all five return (4.2.7), checked in regular play on Dec 25, 2026.
 
 Every point in this concept is marked **Decided** (agreed, build it this way), **Open** (still to choose; a proposal may be given), **Wish** (from the look wishes of Dec 19, 2026) or **Replaced** (an older decision that no longer holds).
 
@@ -10,6 +10,8 @@ Every point in this concept is marked **Decided** (agreed, build it this way), *
 
 | Date | Step | What was built | Commits |
 | --- | --- | --- | --- |
+| Dec 24, 2026 | 4.2.7: chip flight and return | Blackjack moves the chips with the existing poses and easing; the engine needed no change. Both projects passed cargo check and all 88 tests. The developer checked it in regular play on Dec 25 and was very happy with it. | – |
+| Dec 24, 2026 | First run on Windows | Blackjack ran as a debug build on Windows 11 and closed cleanly. Both projects passed cargo check and all 84 tests there. The visual check of 4.2.6 in regular play is done. No code changed. | – |
 | Dec 23, 2026 | 4.2.6: selection animation | Blackjack uses existing poses, easing and rounded discs. Each chip can change direction immediately. Selection is independent of round playback. | – |
 | Dec 22, 2026 | 4.2.5: interactive chips | `Engine::point_at_height` projects label coordinates onto a horizontal plane within the camera range. `Engine::solid_texture` supplies colors for the chip rims. Blackjack handles hit areas and selection. Both projects passed cargo check and all 77 tests. | – |
 | Dec 22, 2026 | 4.2.4: transparent artwork | `Engine::load_decal` uses the existing blending pass. Blackjack places the oval once above the cloth. Both projects passed cargo check and cargo test. | – |
@@ -58,7 +60,7 @@ The engine shows a card game; it never decides one. Rules live in each game's ow
 
 ## Repos and code structure
 
-- **Decided:** The engine has its own version sequence. A game release does not change the engine version. The engine is at `0.1.0` for the Blackjack `v0.2.0-alpha` build.
+- **Decided:** The engine has its own version sequence. A game release does not change the engine version. The engine is at `0.1.0` for the Blackjack `v0.3.0-alpha` build.
 
 The engine is one repo; every game is its own repo that pulls the engine in as a git dependency. Engine: `./loadoutlab-engine`, on GitHub as `ShinlchiKudo/loadoutlab-engine`. Blackjack: `./BlackJack_Rust`, on GitHub as `ShinlchiKudo/blackjack-rust`.
 
@@ -88,7 +90,7 @@ What each part must do is decided by what Blackjack needs. The crates in use are
 
 | Part | What it does | In version 1 | State (Dec 20, 2026) | Crates |
 | --- | --- | --- | --- | --- |
-| Window and frame loop | Opens the window (windowed or fullscreen, chosen resolution) on Windows and Linux, runs the frames, closes cleanly | Yes | Done (1280 × 720, Linux) | `winit` 0.30 |
+| Window and frame loop | Opens the window (windowed or fullscreen, chosen resolution) on Windows and Linux, runs the frames, closes cleanly | Yes | Done (1280 × 720, Linux and Windows) | `winit` 0.30 |
 | 3D drawing | Draws 3D models from one fixed camera with light, shadows and textures; depth so nearer things cover farther ones | Yes | Done without light and shadows | `wgpu` 31, `glam` 0.34 |
 | Models and textures | Loads the 3D models (table, cards, chips, shoe, room) and their images from files | Yes | Textures done; models are simple shapes in code | `image` 0.25; `gltf` to look at |
 | Animation | Moves, turns and fades objects over time; plays queued moves one after the other at the set speed | Yes | Done (`motion.rs`) | own code |
@@ -296,11 +298,11 @@ Version 1 is the smallest engine that runs the whole Blackjack game with simple 
 5. Done (Dec 19, 2026): feature 3, movement: cards slide out of the shoe and flip at their places, the hole card flips at the reveal, cards are collected to the discard pile, the result numbers glide out of the bet; any key finishes the movement
 6. Feature 4, the mouse and the new table screen, in two parts:
    - Part 1 (done Dec 20, 2026): the mouse in the engine, buttons on every screen, the new layout, the first settings screen and the quit question
-   - Part 2 (in progress): the five bets as 3D chips on the table (a click chooses one and it rises, a click on the selected chip or the betting spot places it; 1 to 5 place a bet at once; Left and Right cycle through the chips, Space or Enter confirms a selection). The engine provides horizontal plane intersections and reports the arrow keys. Blackjack handles hit testing, selection and wraparound. Next up is the flight to the betting spot.
+   - Part 2 (in progress): the five bets as 3D chips on the table (a click chooses one and it rises, a click on the selected chip or the betting spot places it; 1 to 5 place a bet at once; Left and Right cycle through the chips, Space or Enter confirms a selection). The engine provides horizontal plane intersections and reports the arrow keys. Blackjack handles hit testing, selection and wraparound. 4.2.7 is implemented without engine changes: the flight to the betting spot and the return of all five chips (details in the Blackjack concept, Bet chip design). The developer has checked it in regular play. Payouts, doubles, splits and the special chips follow as their own steps.
 7. **Open (proposal):** feature 5, the main menu over the table seen from outside (Continue, New game, Options, Statistics, Quit); it replaces the welcome back screen
 8. **Open (proposal):** feature 6, the settings file (TOML): keys, language with German, speed, resolution and window mode; the big statistics
 9. **Open (proposal):** feature 7, the look: the half-round table (wood frame, padded rim, the felt texture untinted, with print and betting spot), the new camera chosen from rendered views, the transparent shoe and discard holder (blending), the dealer’s chip tray, light, a still placeholder dealer and the room
-10. Then the same build on Windows
+10. Then the same build on Windows (a first debug build already ran on Dec 24, 2026; the finished version still has to be tested there)
 
 **Later versions** (Open: order and content)
 
