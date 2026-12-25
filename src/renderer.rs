@@ -15,6 +15,8 @@ use crate::label::Label;
 use crate::mesh::{Mesh, Vertex};
 use crate::object::Object;
 use crate::overlay::{Area, Overlay};
+use crate::plate::Plate;
+use crate::scene::{self, Scene};
 use crate::texture::{self, Texture};
 
 /// The pixel format of the depth buffer: one 32-bit float per pixel.
@@ -37,10 +39,20 @@ pub struct Renderer {
     /// Size and pixel format of the surface; changed when the window is resized.
     config: wgpu::SurfaceConfiguration,
 
-    /// The depth buffer: for every pixel, how far away the nearest thing drawn so far is.
+    /// The depth buffer: for every pixel of the 3D picture, how far away the nearest thing
+    /// drawn so far is.
     depth_view: wgpu::TextureView,
 
-    /// The fixed camera at the player's seat.
+    /// The resolution the player chose for the 3D picture; `None` is the one of the window.
+    resolution: Option<(u32, u32)>,
+
+    /// The 3D picture, when it has another resolution than the window.
+    scene: Option<Scene>,
+
+    /// The recipe for stretching that picture over the window.
+    stretch: wgpu::RenderPipeline,
+
+    /// Where the game is seen from.
     camera: Camera,
 
     /// The camera's matrix on the graphics card; the shader reads it.
@@ -103,12 +115,16 @@ impl Renderer {
         let (pipeline, text_pipeline) =
             create_mesh_pipelines(&device, config.format, &camera_layout, &texture_layout);
         let overlay = Overlay::new(&device, config.format, &texture_layout);
+        let stretch = scene::create_pipeline(&device, config.format, &texture_layout);
         Self {
             surface,
             device,
             queue,
             config,
             depth_view,
+            resolution: None,
+            scene: None,
+            stretch,
             camera,
             camera_buffer,
             camera_bind_group,
@@ -200,11 +216,36 @@ impl Renderer {
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
-        // The depth buffer must be exactly as big as the window.
-        self.depth_view = create_depth_view(&self.device, width, height);
+        self.fit_scene();
         // The camera follows the window's new shape, so nothing gets stretched.
         self.camera.resize(width, height);
         self.write_camera();
+    }
+
+    /// Sets the resolution of the 3D picture; `None` is the one of the window.
+    pub fn set_resolution(&mut self, resolution: Option<(u32, u32)>) {
+        if self.resolution != resolution {
+            self.resolution = resolution;
+            self.fit_scene();
+        }
+    }
+
+    /// Prepares the 3D picture for the size of the window and the chosen resolution. When both
+    /// are the same, the objects are drawn right into the window.
+    fn fit_scene(&mut self) {
+        let window = (self.config.width, self.config.height);
+        let size = scene::size(window, self.resolution);
+        // The depth buffer must be exactly as big as the picture.
+        self.depth_view = create_depth_view(&self.device, size.0, size.1);
+        self.scene = (size != window).then(|| {
+            Scene::new(
+                &self.device,
+                self.config.format,
+                &self.texture_layout,
+                &self.sampler,
+                size,
+            )
+        });
     }
 
     /// Writes the camera's current matrix into its buffer, where the shader reads it.
@@ -217,12 +258,13 @@ impl Renderer {
     }
 
     /// Draws one frame: fills the window with the room's color, draws every object and then
-    /// the labels over it.
+    /// the plates and the labels over it.
     pub fn render(
         &mut self,
         meshes: &[Mesh],
         textures: &[Texture],
         objects: &[Object],
+        plates: &[Plate],
         labels: &[Label],
     ) {
         let frame = match self.surface.get_current_texture() {
@@ -242,12 +284,14 @@ impl Renderer {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        // The objects go right into the window, or first into a picture of their own.
+        let target = self.scene.as_ref().map_or(&view, Scene::view);
         // The render pass lives in its own block, so it ends before encoder.finish().
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("main"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view: target,
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
@@ -288,10 +332,19 @@ impl Renderer {
                 }
             }
         }
-        // The labels come last, in a render pass of their own without a depth buffer.
+        if let Some(scene) = &self.scene {
+            scene.stretch(&mut encoder, &self.stretch, &view);
+        }
+        // Plates and labels come last, in a render pass of their own without a depth buffer.
         let area = self.area();
-        self.overlay
-            .draw(&self.device, &self.queue, &mut encoder, &view, labels, area);
+        self.overlay.draw(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            &view,
+            (plates, labels),
+            area,
+        );
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
     }
@@ -398,11 +451,11 @@ fn create_camera_binding(
     (buffer, layout, bind_group)
 }
 
-/// Creates the depth buffer for a window of the given size.
+/// Creates the depth buffer for a picture of the given size.
 fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("depth"),
-        // Exactly as big as the window: one depth value per pixel.
+        // Exactly as big as the picture: one depth value per pixel.
         size: wgpu::Extent3d {
             width,
             height,

@@ -12,11 +12,13 @@ use winit::window::Window;
 use crate::label::Label;
 use crate::mesh::{Mesh, MeshId};
 use crate::object::Object;
+use crate::plate::Plate;
 use crate::renderer::Renderer;
 use crate::texture::{Texture, TextureId};
+use crate::window::{Screen, WindowMode};
 
 /// What a game works with: it loads textures and a font, builds meshes, sets the camera and
-/// fills `objects` and `labels`. The engine draws both in every frame.
+/// fills `objects`, `plates` and `labels`. The engine draws all of them in every frame.
 pub struct Engine {
     /// Talks to the graphics card.
     renderer: Renderer,
@@ -26,11 +28,20 @@ pub struct Engine {
     textures: Vec<Texture>,
     /// Solid surfaces draw first. Text textures blend over them in list order.
     pub objects: Vec<Object>,
+    /// Colored rectangles on the screen, drawn over the table and under all labels, in this
+    /// order (the last one on top).
+    pub plates: Vec<Plate>,
     /// All texts on the screen, drawn over the table in this order (the last one on top).
     /// They need a font, see `load_font`.
     pub labels: Vec<Label>,
     /// Where the mouse is in the window, in pixels; `None` while it is outside.
     mouse: Option<Vec2>,
+    /// True while the left mouse button is down.
+    mouse_held: bool,
+    /// The screen the window is on.
+    screen: Option<Screen>,
+    /// The window the game asked for, until the window has changed.
+    window_mode: Option<WindowMode>,
     /// True once the game wants to stop.
     closing: bool,
 }
@@ -46,8 +57,12 @@ impl Engine {
             meshes: Vec::new(),
             textures: vec![white],
             objects: Vec::new(),
+            plates: Vec::new(),
             labels: Vec::new(),
             mouse: None,
+            mouse_held: false,
+            screen: None,
+            window_mode: None,
             closing: false,
         }
     }
@@ -179,6 +194,28 @@ impl Engine {
         })
     }
 
+    /// The plate at this point (in the units of the labels): its place in `plates`. Where
+    /// plates lie on top of each other, the one on top wins.
+    pub fn plate_at(&self, point: Vec2) -> Option<usize> {
+        self.plates.iter().rposition(|plate| plate.contains(point))
+    }
+
+    /// True while the player holds the left mouse button down, for example to drag a slider.
+    /// `Game::clicked` tells when it starts.
+    pub fn mouse_held(&self) -> bool {
+        self.mouse_held
+    }
+
+    /// Changes the window: another size, fullscreen, or another resolution there.
+    pub fn set_window(&mut self, mode: WindowMode) {
+        self.window_mode = Some(mode);
+    }
+
+    /// How big the screen is that the window is on; `None` when the system doesn't tell.
+    pub fn screen(&self) -> Option<Screen> {
+        self.screen
+    }
+
     /// Closes the window after this frame; the program ends.
     pub fn close(&mut self) {
         self.closing = true;
@@ -194,15 +231,40 @@ impl Engine {
         self.mouse = pixels;
     }
 
+    /// The left mouse button went down or up.
+    pub(crate) fn set_mouse_held(&mut self, held: bool) {
+        self.mouse_held = held;
+    }
+
+    /// The window is on this screen.
+    pub(crate) fn set_screen(&mut self, screen: Option<Screen>) {
+        self.screen = screen;
+    }
+
+    /// The resolution of the 3D picture; `None` is the one of the window.
+    pub(crate) fn set_resolution(&mut self, resolution: Option<(u32, u32)>) {
+        self.renderer.set_resolution(resolution);
+    }
+
+    /// The window the game asked for since the last call.
+    pub(crate) fn take_window_mode(&mut self) -> Option<WindowMode> {
+        self.window_mode.take()
+    }
+
     /// Follows a new window size.
     pub(crate) fn resize(&mut self, width: u32, height: u32) {
         self.renderer.resize(width, height);
     }
 
-    /// Draws one frame with all objects and labels.
+    /// Draws one frame with all objects, plates and labels.
     pub(crate) fn render(&mut self) {
-        self.renderer
-            .render(&self.meshes, &self.textures, &self.objects, &self.labels);
+        self.renderer.render(
+            &self.meshes,
+            &self.textures,
+            &self.objects,
+            &self.plates,
+            &self.labels,
+        );
     }
 
     /// Keeps a mesh and returns its number.

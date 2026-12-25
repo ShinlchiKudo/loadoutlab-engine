@@ -2,7 +2,7 @@
 
 Dec 25, 2026 · Florian Schörgenhuber
 
-Version 1 is built up to feature 4, part 1 (Dec 20, 2026): the cards, whole rounds of Blackjack, movement and the mouse work. Feature 4, part 2 is underway. The engine reports Left and Right (4.2.1). The engine builds rounded discs (4.2.2). The five chips show the current bets with smoother lettering (4.2.3c). The stitched gold oval is in place on black Jacquard cloth (4.2.4). Chip selection (4.2.5) now includes interruptible selection animations (4.2.6). The developer checked the chips in regular play on Windows and was happy with them (Dec 24, 2026). The chosen chip now flies to the betting spot and all five return (4.2.7), checked in regular play on Dec 25, 2026.
+Version 1 is built up to feature 4, part 1 (Dec 20, 2026): the cards, whole rounds of Blackjack, movement and the mouse work. Feature 4, part 2 is underway. The engine reports Left and Right (4.2.1). The engine builds rounded discs (4.2.2). The five chips show the current bets with smoother lettering (4.2.3c). The stitched gold oval is in place on black Jacquard cloth (4.2.4). Chip selection (4.2.5) now includes interruptible selection animations (4.2.6). The developer checked the chips in regular play on Windows and was happy with them (Dec 24, 2026). The chosen chip now flies to the betting spot and all five return (4.2.7), checked in regular play on Dec 25, 2026. The messages at the table are tidied up (4.2.8), checked in a short regular game the same day. The dealer pays out chips (4.2.9). Doubles and splits have their own chips, and the whole bet stands next to the oval (4.2.10). Both checked the same day, splits in a test version with prepared cards. After that "Push!" got a new place and more time, and the news about a new table now disappears after 5 seconds; both checked as well. The all-in and insurance now have a gold and a purple chip (4.2.11); the developer checked this in a test version with prepared cards and was happy with it. 4.2.11 is finished. Feature 5, the main menu, is finished (Dec 25, 2026): the table seen from the outside with five buttons, and the picture glides to the seat. The developer checked it in a test version and was happy with it. Feature 6, the settings, is finished (Dec 25, 2026): a list with language, speed, window, resolution and keys, German texts, and a settings file. After a first look the developer asked for a menu at the table (Esc) and for the choice of the resolution in fullscreen; the developer checked both in a second test version and was happy with them.
 
 Every point in this concept is marked **Decided** (agreed, build it this way), **Open** (still to choose; a proposal may be given), **Wish** (from the look wishes of Dec 19, 2026) or **Replaced** (an older decision that no longer holds).
 
@@ -10,6 +10,13 @@ Every point in this concept is marked **Decided** (agreed, build it this way), *
 
 | Date | Step | What was built | Commits |
 | --- | --- | --- | --- |
+| Dec 25, 2026 | Feature 6: the menu at the table and the resolution | Engine: `WindowMode::Fullscreen` has a resolution. The 3D picture is calculated in it and stretched over the screen, plates and labels stay sharp (`scene.rs`). `Engine::screen` tells the size of the screen in pixels and in points (before: `screen_size`). Blackjack: Esc at the table opens a menu with Resume, Settings, Stats and Quit; at the top right only “Tables” and the stats box are left; the settings have a row Resolution up to the one of the screen, and no row for the statistics. Both projects pass all 156 tests. The developer checked it in a test version and was happy with it. | – |
+| Dec 25, 2026 | Feature 6: the settings | Engine: reads and writes a settings file (`SettingsFile`, TOML), tells the language of the computer (`system_language`), opens the window as the game wants it (`Game::window`) and changes it later (`Engine::set_window`, window or fullscreen), tells the size of the screen and whether the mouse button is held, and draws plates of its own (`Engine::plates`) for rows and sliders. Blackjack: the list of the settings with Apply, from the table and from Options in the main menu; German texts (`de.ftl`); the speed slider; window, fullscreen and size; the page with the nine keys. Both projects pass all 151 tests. The developer looked at it in a test version (fullscreen works) and asked for two changes, see the row above. | – |
+| Dec 25, 2026 | Feature 5: the main menu | Engine: `Key::ArrowUp` and `Key::ArrowDown`, with a test. Blackjack: the main menu replaces the welcome back screen (Continue, New game, Options dimmed, Statistics, Quit); a second view of the table with a Blackjack and the five chips as decoration; the picture glides to the seat and back by calling `set_camera` in every frame, so the engine needed nothing else. Both projects pass all 128 tests. The developer checked it in a test version and was happy with it. | – |
+| Dec 25, 2026 | 4.2.11: all-in and insurance | Only Blackjack changed: the player can go all-in before any round, and two special chips lie ready at the dealer, gold for the all-in and purple for insurance. They use the engine's `Mover`, `point_at_height` and `text_texture`; the engine needed no change. Both projects pass all 117 tests. The developer was happy with it in two test versions; between them the Yes and No buttons lost their key names. | – |
+| Dec 25, 2026 | 4.2.10: doubles and splits | Only Blackjack changed: every hand has its own chip, a double a second one, and the whole bet of the round stands next to the oval. The chips use the engine's `Mover`; the engine needed no change. Both projects pass all 103 tests. The developer was happy with the doubles in regular play and with the splits in a test version. Afterwards "Push!" moved to the place of the bet and the news about a new table got a time limit, both checked as well. | – |
+| Dec 25, 2026 | 4.2.9: payouts | Only Blackjack changed: the dealer pays with a chip beside the bet, and all chips leave to the player or the dealer. They use the engine's `Mover` like the cards; the engine needed no change. Both projects pass all 97 tests. The developer was happy with it in regular play. | – |
+| Dec 25, 2026 | 4.2.8: messages at the table | Only Blackjack changed: shorter messages at the left edge above the hands, and the flying number alone shows a win or a loss. The engine needed no change. Both projects pass all 91 tests. The developer was happy with it in a short regular game; rare cases such as a push, splits and a new table are still to be seen. | – |
 | Dec 24, 2026 | 4.2.7: chip flight and return | Blackjack moves the chips with the existing poses and easing; the engine needed no change. Both projects passed cargo check and all 88 tests. The developer checked it in regular play on Dec 25 and was very happy with it. | – |
 | Dec 24, 2026 | First run on Windows | Blackjack ran as a debug build on Windows 11 and closed cleanly. Both projects passed cargo check and all 84 tests there. The visual check of 4.2.6 in regular play is done. No code changed. | – |
 | Dec 23, 2026 | 4.2.6: selection animation | Blackjack uses existing poses, easing and rounded discs. Each chip can change direction immediately. Selection is independent of round playback. | – |
@@ -38,7 +45,7 @@ A small engine in Rust for single-player card games with 2.5D graphics. Blackjac
 - **Decided:** built on low-level libraries: `winit` for the window, `wgpu` for the graphics; everything above them is own code
 - **Decided:** made for card games; Blackjack first, Solitaire next, more card games later
 - **Decided:** single player only; no network, no real money
-- **Decided:** 2.5D means real 3D models seen from one fixed camera that never moves (like the modern Super Mario Bros. games); see Look and camera
+- **Decided:** 2.5D means real 3D models seen from one fixed camera that never moves during the game (like the modern Super Mario Bros. games); only between the main menu and the seat it glides; see Look and camera
 - **Decided:** Windows and Linux; a Steam release is possible later
 - **Decided:** keyboard (every action has a key, keys can be changed) and mouse (buttons for every action); since Dec 19, 2026 the mouse is the main way to play
 - **Decided:** English and German; all texts come from language files
@@ -60,7 +67,7 @@ The engine shows a card game; it never decides one. Rules live in each game's ow
 
 ## Repos and code structure
 
-- **Decided:** The engine has its own version sequence. A game release does not change the engine version. The engine is at `0.1.0` for the Blackjack `v0.3.0-alpha` build.
+- **Decided:** The engine has its own version sequence. A game release does not change the engine version. The engine is at `0.1.0` for the Blackjack `v0.3.0-alpha` and `v0.4.0-alpha` builds.
 
 The engine is one repo; every game is its own repo that pulls the engine in as a git dependency. Engine: `./loadoutlab-engine`, on GitHub as `ShinlchiKudo/loadoutlab-engine`. Blackjack: `./BlackJack_Rust`, on GitHub as `ShinlchiKudo/blackjack-rust`.
 
@@ -90,17 +97,17 @@ What each part must do is decided by what Blackjack needs. The crates in use are
 
 | Part | What it does | In version 1 | State (Dec 20, 2026) | Crates |
 | --- | --- | --- | --- | --- |
-| Window and frame loop | Opens the window (windowed or fullscreen, chosen resolution) on Windows and Linux, runs the frames, closes cleanly | Yes | Done (1280 × 720, Linux and Windows) | `winit` 0.30 |
+| Window and frame loop | Opens the window (windowed or fullscreen, chosen resolution) on Windows and Linux, runs the frames, closes cleanly | Yes | Done on Windows. On Linux the window at 1280 × 720 is done; fullscreen, its resolutions and the other sizes aren't tested there yet | `winit` 0.30 |
 | 3D drawing | Draws 3D models from one fixed camera with light, shadows and textures; depth so nearer things cover farther ones | Yes | Done without light and shadows | `wgpu` 31, `glam` 0.34 |
 | Models and textures | Loads the 3D models (table, cards, chips, shoe, room) and their images from files | Yes | Textures done; models are simple shapes in code | `image` 0.25; `gltf` to look at |
 | Animation | Moves, turns and fades objects over time; plays queued moves one after the other at the set speed | Yes | Done (`motion.rs`) | own code |
 | Character animation | Plays the dealer's skeleton animations (deal, flip, collect, wait) and blends from one to the next | Later | – | `gltf` holds skeleton and animations; playing them is own code |
-| Input | Keyboard (also the arrow keys and Space) and mouse (click, hover); keys can be changed | Yes | Left, Right and left click supported. Key rebinding is missing | comes with `winit` |
+| Input | Keyboard (also the arrow keys and Space) and mouse (click, hover); keys can be changed | Yes | Done: all four arrow keys, left click, and whether the button is held. The game decides which key does what, so the keys can be changed there | comes with `winit` |
 | Clicking in 3D | Finds which chip, card or table spot the mouse points at | Yes | Horizontal planes supported. Blackjack tests chips and the betting spot. | own code |
-| UI | Buttons with hover and click, menus, sliders, a text field for the name, drawn on top of the 3D scene | Yes | Labels as buttons, hover and click done | own code |
-| Text and languages | Draws text with a font; English and German from language files | Yes | Done, English only so far | `fontdue` 0.9, `fluent-bundle` 0.16 (`glyphon` supports wgpu only up to 30) |
-| Screens and menu | Main menu, name entry, table, table choice, statistics, settings, quit question, game over | Yes | All but the main menu (feature 5) | own code |
-| Settings | Resolution, window mode, volumes, keys, language, speed; saved in a file | Yes | A first screen with the statistics only | `serde` with TOML |
+| UI | Buttons with hover and click, menus, sliders, a text field for the name, drawn on top of the 3D scene | Yes | Labels as buttons, hover and click done; plates for rows, lists and sliders (`plate.rs`) | own code |
+| Text and languages | Draws text with a font; English and German from language files | Yes | Done, English and German | `fontdue` 0.9, `fluent-bundle` 0.16 (`glyphon` supports wgpu only up to 30) |
+| Screens and menu | Main menu, name entry, table, table choice, statistics, settings, quit question, game over | Yes | Done | own code |
+| Settings | Resolution, window mode, volumes, keys, language, speed; saved in a file | Yes | Done without the volumes, which come with the sound (`settings.rs`) | `toml` 1, `sys-locale` 0.3 |
 | Audio | Sound effects and music; volume sliders for overall, music and game sounds | Later | – | `kira` or `rodio` |
 | Controller | Gamepad, Steam Deck | Open | – | `gilrs` |
 | Steam | Achievements, Steam Cloud for the save files | Later | – | `steamworks` |
@@ -126,8 +133,8 @@ One turn on the graphic version, from click to picture:
 - **Decided:** a refused action changes nothing; the game shows a message, for example "You can't double now!"
 - **Decided:** a game plugs in through the trait `Game`: `start(engine)` creates the game once the window is open; `key_pressed(key, engine)` gets every key press; `clicked(position, engine)` gets every left click (in label units, a default that does nothing); `update(seconds, engine)` is called before every frame with the time since the last one
 - **Decided:** the engine draws `engine.objects`, a list of `Object`s (mesh, texture and transform, only numbers), and `engine.labels`, the texts on plates; the game fills both with what the rules say lies on the table
-- **Decided:** moves are short and snappy (slide 0.3 s, flip 0.15 s), so nobody has to wait; a key or a click beside the buttons finishes them at once. The speed setting will only multiply the seconds a game passes on
-- **Decided:** the texts of the graphic version come from Fluent files in the game's repo, one per language (`assets/lang/en.ftl`); the code only asks for names. German comes with the settings, as a second file. The console version keeps its own English texts in `console/text.rs`
+- **Decided:** moves are short and snappy (slide 0.3 s, flip 0.15 s), so nobody has to wait; a key or a click beside the buttons finishes them at once. The speed setting only multiplies the seconds a game passes on
+- **Decided:** the texts of the graphic version come from Fluent files in the game's repo, one per language (`assets/lang/en.ftl`); the code only asks for names. German is a second file (`assets/lang/de.ftl`) with the same names; a test compares both. The console version keeps its own English texts in `console/text.rs`
 
 ## Blackjack on the engine
 
@@ -135,23 +142,23 @@ The graphic Blackjack shows the same game as the console version; the screens an
 
 | Screen | What it shows | Keys | State (Dec 20, 2026) |
 | --- | --- | --- | --- |
-| Main menu | Continue (with the save; dimmed without one), New game (leads to the name entry), Options, Statistics, Quit; over the table seen from outside. Replaces the welcome back screen | mouse; keys come with the screen | Feature 5 |
-| Start | "Welcome to the Casino" over the table; with a save "Welcome back Flo! You have 2340 chips." (any key continues, N starts a new game), without one the name entry | any key, N | Done; goes away with the main menu |
-| Name entry | “What’s your name?” and the typed name, up to 16 characters | typing and Enter; Esc goes back to the save (only when there is one) | Done |
-| Table: betting | Chips, the five bets, top right the settings, the table choice, quit and the stats box | 1 to 5 immediately, or click a chip then the same chip or the betting spot, Left and Right to select, Space or Enter to bet; T, I, Esc | Selection animated. Bet placement animation pending. |
+| Main menu | "Welcome to the Casino"; with a save "Welcome back Flo! You have 2340 chips."; Continue (dimmed without a save), New game (leads to the name entry), Options (the settings), Statistics, Quit; beside the table seen from outside | mouse; Up and Down choose, Enter confirms | Done |
+| Name entry | “What’s your name?” and the typed name, up to 16 characters; with a save the note that it will be replaced; the table still seen from outside | typing and Enter; Esc goes back to the main menu | Done |
+| Table: betting | Chips, the five bets, top right the table choice and the stats box | 1 to 5 immediately, or click a chip then the same chip or the betting spot, Left and Right to select, Space or Enter to bet; A or a click on the gold chip for the all-in; T, I, Esc | Done: selection and bet placement animated. |
 | Table: round | Dealer hand, player hands with totals, bets, the action buttons at the bottom left, the insurance question | H, S, D, R, P; Y or any key | Done |
 | Table choice | The opened tables as buttons, five per row, the current table green, “(Any Key) Back” below | 1 to 9, 0 | Done |
-| Statistics | Three labels side by side: names, this game, all time | any key goes back | Done |
-| Settings | Resolution, window mode, volume sliders, keys, language, speed, the big statistics; opened by the gear or Esc | mouse and keys | A first screen with only the statistics until feature 6 |
-| Quit question | “Main menu?” or “Desktop?”; in the middle of a round it says that the bet is lost | Q opens it; M and D answer | Done; “Main menu” leads to the start screen until feature 5; both save |
-| Game over | Summary of the game, new game or quit | N, any key | Done |
+| Statistics | Three labels side by side: names, this game, all time; from the main menu without a save only the names and all time | any key goes back | Done |
+| Menu at the table | Resume, Settings, Stats, Quit; one below the other in the middle of the picture, without keys | Esc opens and closes it; mouse; Up and Down choose, Enter confirms | Done |
+| Settings | Language, speed, window mode, resolution, keys (a page of their own), Apply; opened in the menu at the table or with Options in the main menu. Volume sliders come with the sound | mouse; Up and Down choose a row, Left and Right change it, Enter presses it, Esc goes back | Done |
+| Quit question | “Main menu?” or “Desktop?”; in the middle of a round it says that the bet is lost | Quit in the menu at the table or Q opens it; M and D answer | Done; both save |
+| Game over | Summary of the game, New game (same name) or Main menu | N, M | Done |
 
 ```
 +------------------------------------------------------------------+
-| Table 1 · 1000 chips                                  [Settings] |
-|  [Discard]        [card] [face down]        [Shoe]  [Tables]     |
-|                   Dealer (10)                       [Quit]       |
-|                                                    [Stats box]  |
+| Table 1 · 1000 chips                                    [Tables] |
+|  [Discard]        [card] [face down]        [Shoe]  [Stats box]  |
+|                   Dealer (10)                                    |
+|                                                                  |
 |                      (o) betting spot, Bet 100                   |
 |                   [card] [card] (15)                             |
 | [Messages]                                                      |
@@ -161,10 +168,10 @@ The graphic Blackjack shows the same game as the console version; the screens an
 +------------------------------------------------------------------+
 ```
 
-The table screen, not to scale. Seen from the player's seat, the dealer's cards lie at the top between the discard pile and the shoe, the betting spot between the dealer and the player's cards; the chips at the top left, settings, table choice, quit and the small stats box at the top right, the five bet chips on the table, the actions at the bottom left. Blackjack temporarily places table messages above those actions. Review the content of this area immediately after the chip feature.
+The table screen, not to scale. Seen from the player's seat, the dealer's cards lie at the top between the discard pile and the shoe, the betting spot between the dealer and the player's cards; the chips at the top left, the table choice and the small stats box at the top right, the five bet chips on the table, the actions at the bottom left. Blackjack temporarily places table messages above those actions. Review the content of this area immediately after the chip feature.
 
 - **Decided:** the dealer's second card lies face down until the dealer's turn
-- **Decided:** all texts stand on dark, half see-through plates with round corners; the plates are the buttons. A button stands for the key written on it, and a click presses that key. A lighter plate under the mouse; a click beside the buttons only finishes movement
+- **Decided:** all texts stand on dark, half see-through plates with round corners; the plates are the buttons. A button stands for the key written on it, and a click presses that key. Only Yes, No, Tables and the buttons of the menus show no key (decided Dec 25, 2026). A lighter plate under the mouse; a click beside the buttons only finishes movement
 - **Decided:** keys that aren’t possible right now stay in their place and are dimmed; pressing one says why (“You can’t split now!”)
 - **Decided:** split hands lie side by side, centered in front of the player; the total and the bet of the active hand glow green, the other hands are dimmed. At the end every split hand shows its own result
 - **Decided:** the dealer shows card by card with a planned pause of 0.7 seconds (currently the graphic game pauses for 0.2 seconds after the card moves and 0.7 seconds after selected messages). Any key shows the rest at once and does nothing else. Shorten the graphic game's wait after playback from 3 seconds to 0.5 seconds. Any key can still skip the wait.
@@ -172,15 +179,33 @@ The table screen, not to scale. Seen from the player's seat, the dealer's cards 
 - **Replaced:** the white hover outline and gold selection outline from 4.2.5.
 - **Decided:** Blackjack handles selection, including the previous bet or the next lower affordable bet at the same table. Changing tables clears the selection. Click the selected chip or the stitched gold oval to place the bet. Only then do the rules check the amount. No double-click timer is needed. Blackjack adds 1 mm to the chip hit radius. Clicking bare cloth clears the selection.
 - **Decided:** the stats box shows rounds and win rate, the biggest win and the win streak (this game)
-- **Decided:** Esc and the gear open the settings; there is no Esc menu. T opens the table choice, I the big statistics, Q the quit question
+- **Decided (Dec 25, 2026):** Esc at the table opens a menu with Resume, Settings, Stats and Quit; there is no extra button for it. Statistics, settings and the quit question lead back to this menu when they were opened there. T opens the table choice, I the big statistics, Q the quit question; the keys still work, but only the page “Keys” shows T, I and Q.
+- **Decided (Dec 25, 2026):** At the top right only “Tables” (without its key) and the stats box are left.
+- **Decided (Dec 25, 2026):** Small details of the menu at the table: Esc or Resume goes back to the table; Resume is chosen each time it opens; Up and Down go around at the ends; Quit asks “Main menu?” or “Desktop?” as before. Nothing goes on at the table while the menu is open.
+- **Wish (Dec 25, 2026):** The button “Tables” becomes something nicer to click, maybe a small table.
 - **Decided:** the buttons of the questions also stand at the bottom left
 - **Decided:** the name entry’s cursor doesn’t blink, since labels center every line and a blinking cursor would shift the name
-- **Replaced:** Esc was to open a menu with Continue, Statistics, Settings and Quit
+- **Replaced (Dec 25, 2026):** Esc and the gear were to open the settings directly, without an Esc menu
+- **Decided (Dec 25, 2026):** The five buttons of the main menu stand one below the other on the left, so the table stays visible on the right. Above them stand “Welcome to the Casino” and, with a save, the name and the chips.
+- **Decided (Dec 25, 2026):** The keys Up and Down choose a button and Enter confirms it. The buttons show only their names, no keys.
+- **Decided (Dec 25, 2026):** Options opens the settings (it stood dimmed until feature 6). Quit closes the game at once, because everything is saved already. Esc does nothing in the main menu.
+- **Decided (Dec 25, 2026):** New game leads to the name entry. With a save it also says that the old save will be replaced; Esc leads back to the menu. The save is replaced only when a name is confirmed, as before.
+- **Decided (Dec 25, 2026):** At game over there are New game (at once, with the same name) and Main menu. Before that every other key quit the game.
+- **Decided (Dec 25, 2026):** Small details of the main menu: without a save the menu comes first as well, with Continue dimmed; Up and Down skip dimmed buttons and go around at the ends; the first possible button is chosen at the start; the mouse and the keys share one highlighted button; Statistics leads back to the menu and shows only “All time” without a save; the name entry shows the table from outside, and the picture moves only after the name is confirmed.
+- **Decided (Dec 25, 2026):** The settings are one list: Language, Speed, Window, Resolution, Keys. Up and Down choose a row, Left and Right change its value, and the mouse works, too. Only the keys have a page of their own. The menu at the table and Options in the main menu open the same list.
+- **Replaced (Dec 25, 2026):** The list also had a row for the statistics; they are in the menu at the table now.
+- **Decided (Dec 25, 2026):** Changes count only after “Apply”; Esc drops them.
+- **Decided (Dec 25, 2026):** The speed is a slider from 50 % to 300 %; 100 % is the speed from before the setting. It counts for the cards, the chips and the dealer's pauses. “Push!” and the news about new tables stay as long as before, so they can be read.
+- **Decided (Dec 25, 2026):** The first start uses the language of the computer: German on a German one, otherwise English. The engine asks the small library `sys-locale` for it. In German, Hit, Stand, Double, Surrender, Split and All-in keep their English names, so the letters still fit; all other texts are German.
+- **Decided (Dec 25, 2026):** Nine keys can be changed: Hit, Stand, Double, Surrender, Split, All-in, Tables, Statistics and Quit. Fixed are Esc, Enter and the arrows, 1 to 5 for the bets, and the answers to questions (Y, N, M, D). If a key is already taken, the two actions swap their keys, so every action always has one.
+- **Decided (Dec 25, 2026):** Small details of the settings: “Apply” is dimmed until something has changed, and the list stays open after it; the changes on the key page count with the same “Apply”; a row of the key page waits for a letter, and Esc cancels; a button there brings back the default keys; Left and Right move the slider by 10 %; the camera, the chip selection and the menus don't follow the speed; the settings belong to the computer, so a new game keeps them.
+- **Decided (Dec 25, 2026):** The settings lie in `settings.toml` next to the save. A missing or broken file means the default settings, and a single value that makes no sense means the default for that value. The console version stays English with its fixed keys.
+- **Open:** Details that came up while building the settings: Y and N can't be chosen as keys, because they answer questions; German letters (Ä, Ö, Ü) can. In German, Y still says yes, and J counts as “any other key”, so as no.
 - **Replaced:** bets were to be placed with 2D buttons first and with real 3D chips later; now the five bets lie as chips on the table in version 1 (feature 4, part 2), and the 2D bet keys go away then
 
 ## Look and camera
 
-The player sits at the table opposite the dealer and sees it through their own eyes; the camera never moves.
+The player sits at the table opposite the dealer and sees it through their own eyes; at the table the camera never moves.
 
 - **Decided:** real 3D models for the table, the cards, the chips and the shoe
 - **Decided:** one fixed camera at the player's seat, looking across the table at the dealer; the player can't move or turn it
@@ -198,7 +223,10 @@ The player sits at the table opposite the dealer and sees it through their own e
 - **Note:** the dealer needs a skeleton and animations (skeletal animation), and the engine must be able to play them; this is the biggest single part of the look
 - **Decided:** The current chips and cards are good enough to continue feature 4.2. Revisit sharpness and edge quality during the graphics pass. Check still frames and moving cards for blur, jagged edges and flicker.
 - **Open:** Compare sharper mipmaps (currently `FilterType::Triangle`, candidate `Lanczos3`), texture sampling (current mip bias −0.3), edge smoothing (MSAA), camera angle and card size. Judge the results at the player's seat and across the table.
-- **Open:** the main menu shows the table from the outside, so it needs a second camera view; whether the picture glides to the seat or cuts is decided with feature 5
+- **Decided (Dec 25, 2026):** The main menu shows the table from the outside, a second camera view, chosen from rendered pictures: the eye at (0.35, 0.45, 0.6) looks at (-0.44, 0, 0.02). The picture glides to the seat in about one second, and back the same way when the player leaves for the menu. A click or a key ends the movement at once. At the table the camera still never moves.
+- **Decided (Dec 25, 2026):** In the main menu a Blackjack hand and the five bet chips lie on the table as decoration; they have nothing to do with the save. When the game starts, the cards slide to the discard pile as after a round, and the five chips stay as the bet chips.
+- **Open (proposal):** When the game starts from the menu, the cards of the decoration slide to the discard pile as after a round, and the five chips stay as the chips to bet with.
+- **Note:** Until feature 7 there is no room, no wooden frame and no dealer, so the table still looks plain from the outside. The view may be chosen again then.
 - **Open:** where the dealer character and its animations come from (see Art)
 
 ### Wishes for the finished look
@@ -217,7 +245,7 @@ Input from Dec 19, 2026. It is inspiration, not a template: an own look with the
 - **Wish:** the five bets lie on the table as chips. With the mouse a click chooses one (it rises) and a click on the selected chip or the betting spot places it. With the keyboard 1 to 5 stay as they are (one press places the bet); in addition Left and Right cycle through the chips and Space or Enter places the selected bet. The engine reports Left and Right (`Key` in `input.rs`)
 - **Wish:** the buttons for hit, stand, double, surrender and split are at the bottom left, without any extras like autosplit
 - **Replaced:** Feature 3 animated only the result numbers. Feature 4, part 2 keeps those numbers and adds moving chips.
-- **Decided:** Blackjack positions chips beside each other for doubles and with their hands for splits, keeping the original betting oval. Chips slide to the player on wins and pushes, to the dealer on losses and surrender. Blackjack uses gold for Last Chance and purple for insurance so it stands out from the white betting chip. Insurance gets a separate spot if space allows.
+- **Decided:** Blackjack positions chips one behind the other for doubles and with their hands for splits, keeping the original betting oval. Chips slide to the player on wins and pushes, to the dealer on losses and surrender. Blackjack uses gold for the all-in and purple for insurance so it stands out from the white betting chip. Both special chips always lie ready on the dealer's side, and insurance gets no printed spot (decided Dec 25, 2026; details in the Blackjack concept, Bet chip design).
 - **Note:** the green number is the win alone (for example 100); the total gets the bet back at the same moment. A push shows no number
 - **Wish, later (a lot of work):** the player gets hands that are only visible during an animation: they throw the chip into the betting spot and make the casino hand signals (tapping the table for hit, waving the flat hand for stand, and so on). It needs the same skeletal animation as the dealer, so it comes after the dealer
 
@@ -298,9 +326,17 @@ Version 1 is the smallest engine that runs the whole Blackjack game with simple 
 5. Done (Dec 19, 2026): feature 3, movement: cards slide out of the shoe and flip at their places, the hole card flips at the reveal, cards are collected to the discard pile, the result numbers glide out of the bet; any key finishes the movement
 6. Feature 4, the mouse and the new table screen, in two parts:
    - Part 1 (done Dec 20, 2026): the mouse in the engine, buttons on every screen, the new layout, the first settings screen and the quit question
-   - Part 2 (in progress): the five bets as 3D chips on the table (a click chooses one and it rises, a click on the selected chip or the betting spot places it; 1 to 5 place a bet at once; Left and Right cycle through the chips, Space or Enter confirms a selection). The engine provides horizontal plane intersections and reports the arrow keys. Blackjack handles hit testing, selection and wraparound. 4.2.7 is implemented without engine changes: the flight to the betting spot and the return of all five chips (details in the Blackjack concept, Bet chip design). The developer has checked it in regular play. Payouts, doubles, splits and the special chips follow as their own steps.
-7. **Open (proposal):** feature 5, the main menu over the table seen from outside (Continue, New game, Options, Statistics, Quit); it replaces the welcome back screen
-8. **Open (proposal):** feature 6, the settings file (TOML): keys, language with German, speed, resolution and window mode; the big statistics
+   - Part 2 (in progress): the five bets as 3D chips on the table (a click chooses one and it rises, a click on the selected chip or the betting spot places it; 1 to 5 place a bet at once; Left and Right cycle through the chips, Space or Enter confirms a selection). The engine provides horizontal plane intersections and reports the arrow keys. Blackjack handles hit testing, selection and wraparound. 4.2.7 is implemented without engine changes: the flight to the betting spot and the return of all five chips (details in the Blackjack concept, Bet chip design). The developer has checked it in regular play. 4.2.8, tidying up the messages at the table, is implemented in the Blackjack repo only and checked in a short regular game; rare cases are still to be seen (list in the Blackjack concept). 4.2.9, the payouts, is implemented in the Blackjack repo only and checked in regular play. So is 4.2.10 (doubles, splits and the bet label at the oval). 4.2.11 (insurance, and an all-in the player can choose before any round) is implemented in the Blackjack repo only; the developer checked it in two test versions with prepared cards.
+7. Done (Dec 25, 2026): feature 5, the main menu over the table seen from outside (Continue, New game, Options, Statistics, Quit); it replaces the welcome back screen (see Blackjack on the engine, and Look and camera). The steps:
+   - 5.1: the engine reports Up and Down
+   - 5.2: the menu with its five buttons, the name entry with the note about the old save, and game over with Main menu
+   - 5.3: the view from the outside, the decoration, and the glide to the seat and back
+8. Done (Dec 25, 2026), checked by the developer: feature 6, the settings file (TOML): keys, language with German, speed, window mode and resolution; the menu at the table (see Blackjack on the engine, and Platforms and Steam). The steps:
+   - 6.1: the settings file, the list with Apply, and the language with the German texts; Options in the main menu works
+   - 6.2: the speed slider; the engine reports whether the mouse button is held, so the slider can be dragged
+   - 6.3: window or fullscreen, and the size of the window; the engine needs both before it opens the window
+   - 6.4: the page with the nine keys; every text that names a key shows the chosen one
+   - After the developer's first look: the menu at the table with a tidier top right, and the resolution in fullscreen
 9. **Open (proposal):** feature 7, the look: the half-round table (wood frame, padded rim, the felt texture untinted, with print and betting spot), the new camera chosen from rendered views, the transparent shoe and discard holder (blending), the dealer’s chip tray, light, a still placeholder dealer and the room
 10. Then the same build on Windows (a first debug build already ran on Dec 24, 2026; the finished version still has to be tested there)
 
@@ -321,7 +357,11 @@ The engine runs on Windows and Linux from version 1; Steam features come in a la
 - **Decided:** Windows and Linux; players get the compiled game and don't need Rust
 - **Decided:** no real money; chips are never sold
 - **Decided:** the 3D view fits any window size; labels are planned for 1920 × 1080 and scaled to the window, as big as possible and in its middle
-- **Open:** fullscreen and fixed resolutions (they come with the settings)
+- **Decided (Dec 25, 2026):** The game runs in a window or in fullscreen, on screens up to 4K. The player can choose the usual 16:9 resolutions 1280 × 720, 1366 × 768, 1600 × 900, 1920 × 1080, 2560 × 1440, 3200 × 1800 and 3840 × 2160, but nothing above the highest resolution of the screen. The picture always fills the whole screen.
+- **Decided (Dec 25, 2026):** The game never switches the screen itself. In fullscreen the 3D picture is calculated in the chosen resolution and stretched over the screen; texts always use the full resolution, so they stay sharp.
+- **Decided (Dec 25, 2026):** Small details of the resolution: the first fullscreen uses the one of the screen. A screen of another shape also offers its own, as the biggest one; the 3D picture keeps the shape of the screen, so nothing gets squeezed. The window and fullscreen each keep their own choice. A window has the same sizes, but only those smaller than the screen, because the title bar needs room.
+- **Replaced (Dec 25, 2026):** Fullscreen always used the resolution of the screen, and a window had four sizes up to 2560 × 1440.
+- **Decided (Dec 25, 2026):** The window can still be dragged to any size, but only the size chosen in the settings is kept for the next start. The sizes are counted in points: where Windows makes everything bigger, the window grows with it.
 - **Open:** a native Linux build, or Linux and Steam Deck players run the Windows version through Proton
 - **Open:** controller and Steam Deck support
 - **Open:** which Steam achievements (the statistics are already counted) and Steam Cloud for `save.json` and `stats.json`
@@ -337,8 +377,8 @@ The big choices are made: the engine is built on winit and wgpu, 2.5D means 3D m
 | 1 | Where the dealer character and its animations come from | Mixamo (free); a bought character; own model in Blender | Open |
 | 2 | Where the final art comes from | See Art | Open |
 | 3 | Where jazz music comes from | Free libraries, bought, commissioned | Open |
-| 4 | How the main menu reaches the seat | The picture glides to the seat, or cuts | Decided with feature 5 |
-| 5 | Window modes | Windowed, fullscreen, a few fixed sizes | Comes with the settings; the scaling is decided |
+| 4 | How the main menu reaches the seat | The picture glides to the seat, or cuts | Decided (Dec 25, 2026): it glides |
+| 5 | Window modes | Windowed, fullscreen, a few fixed sizes | Decided (Dec 25, 2026): a window with fixed sizes, or fullscreen with a chosen resolution up to the one of the screen |
 | 6 | Controller and Steam Deck | Yes or no, and when | Later version |
 | 7 | Where the card types live | In the Blackjack library; in the engine; in a small crate `cards` | A small crate `cards` without graphics, when Solitaire starts |
 | 8 | Steam features | Which achievements; Steam Cloud for the save files | Later version |
@@ -346,22 +386,27 @@ The big choices are made: the engine is built on winit and wgpu, 2.5D means 3D m
 
 ## Code (Dec 21, 2026)
 
-Cargo package `loadoutlab-engine`, a library, edition 2024, `publish = false` (used as a git dependency, never published on crates.io). Crates: `winit` 0.30 (`ApplicationHandler`), `wgpu` 31, `pollster` 1, `bytemuck` 1, `glam` 0.34 (camera functions live in `glam::camera`), `image` 0.25 (png only), `fontdue` 0.9, `fluent-bundle` 0.16, `unic-langid` 0.9.
+Cargo package `loadoutlab-engine`, a library, edition 2024, `publish = false` (used as a git dependency, never published on crates.io). Crates: `winit` 0.30 (`ApplicationHandler`), `wgpu` 31, `pollster` 1, `bytemuck` 1, `glam` 0.34 (camera functions live in `glam::camera`), `image` 0.25 (png only), `fontdue` 0.9, `fluent-bundle` 0.16, `unic-langid` 0.9, `toml` 1, `sys-locale` 0.3.
 
 | File | What it holds |
 | --- | --- |
-| `src/lib.rs` | The public API (`Game`, `run`, `Engine`, `Key`, `Label`, `Anchor`, `MeshId`, `Object`, `Pose`, `Move`, `Mover`, `ease_in_out`, `TextureId`, `Texts`, `TextValue`, `glam` re-exported); `run<G: Game>(title)` opens the window and runs the event loop; frame time is capped at 0.1 s so nothing jumps after a pause |
-| `src/input.rs` | `Key`: `Char(char)` as typed (follows the keyboard layout; Space is `Char(' ')`), `Enter`, `Escape`, `Backspace`, `ArrowLeft`, `ArrowRight`; other keys are never reported |
-| `src/engine.rs` | `Engine` with `objects` and `labels`; `load_texture`, `load_decal`, `solid_texture`, `point_at_height`, `text_texture`, `white`, `rectangle`, `cuboid`, `rounded_disc`, `set_camera`, `load_font`, `screen_position`, `label_width`, `label_size`, `mouse`, `label_at`, `close` |
+| `src/lib.rs` | The public API (`Game`, `run`, `Engine`, `Key`, `Label`, `Anchor`, `Plate`, `MeshId`, `Object`, `Pose`, `Move`, `Mover`, `ease_in_out`, `TextureId`, `Texts`, `TextValue`, `SettingsFile`, `SettingValue`, `system_language`, `WindowMode`, `Screen`, `glam` re-exported); `run<G: Game>(title)` opens the window as `Game::window()` says (a default for games without settings) and runs the event loop; frame time is capped at 0.1 s so nothing jumps after a pause |
+| `src/input.rs` | `Key`: `Char(char)` as typed (follows the keyboard layout; Space is `Char(' ')`), `Enter`, `Escape`, `Backspace`, `ArrowLeft`, `ArrowRight`, `ArrowUp`, `ArrowDown`; other keys are never reported |
+| `src/engine.rs` | `Engine` with `objects`, `plates` and `labels`; `load_texture`, `load_decal`, `solid_texture`, `point_at_height`, `text_texture`, `white`, `rectangle`, `cuboid`, `rounded_disc`, `set_camera`, `load_font`, `screen_position`, `label_width`, `label_size`, `mouse`, `mouse_held`, `label_at`, `plate_at`, `set_window`, `screen`, `close` |
 | `src/object.rs` | `Object`: mesh, texture, transform (`Mat4`); only data |
 | `src/motion.rs` | `Pose` (position, rotation; `between` with lerp and slerp), `Move` (target, seconds, an optional lift as an arc), `Mover` (a queue of moves; `update`, `finish`, `is_moving`), `ease_in_out` (smoothstep) |
 | `src/label.rs` | `Label` (text with `\n`, position, anchor, size, color, plate) and `Anchor`; units are a 1920 × 1080 screen, (0, 0) top left |
+| `src/plate.rs` | `Plate`: a colored rectangle with round corners (center, size, color) in the units of the labels, drawn under all labels; `contains` |
+| `src/settings.rs` | `SettingsFile`: groups of names and values in a TOML file; `load` (a missing or broken file is empty), `store` (a temporary file first, then renamed), `text`, `number`, `flag`, `set`; `system_language()` gives the language of the computer (`de`, `en`) |
+| `src/window.rs` | `WindowMode`: a window with a size in points, or the whole screen without a frame, with a resolution for the 3D picture; changes the open window and puts it in the middle of the screen; `Screen`: how big the screen is, in pixels and in points |
+| `src/scene.rs` | The 3D picture in another resolution than the window's: how many pixels it gets (`size`: the shape of the window, never more than the window has), the picture itself, and stretching it over the window |
 | `src/font.rs` | `Font`: outlines and a 2048 × 2048 atlas, letters drawn the first time they are needed; no kerning |
-| `src/overlay.rs` | Draws the labels after the 3D pass: plates with round corners, then the letters on whole pixels, every line centered, alpha blending |
+| `src/overlay.rs` | Draws the game's plates and then the labels after the 3D pass: plates with round corners, then the letters on whole pixels, every line centered, alpha blending |
 | `src/texts.rs` | `Texts`: a Fluent bundle; `load`, `get`, `with`; a missing name shows the name itself |
 | `src/texture.rs` | Textures as `Rgba8UnormSrgb` with all mipmap levels (`FilterType::Triangle`); linear sampler, anisotropy 16 |
 | `src/mesh.rs` | `Vertex` (position, uv, color), `Mesh` with `u16` indices; `rectangle` lies flat on the table, `cuboid` stands on it (each side darker than the top, a stand-in for light) |
 | `src/camera.rs` | Meters, x right, y up, z towards the player, the table top’s middle at (0, 0, 0); fov 45°, near 0.05 m, far 20 m |
-| `src/renderer.rs` | Surface, device (`Features::IMMEDIATES`, 64 bytes for one `Mat4` per draw), depth buffer `Depth32Float`, back-face culling, room color dark brown |
+| `src/renderer.rs` | Surface, device (`Features::IMMEDIATES`, 64 bytes for one `Mat4` per draw), depth buffer `Depth32Float`, back-face culling, room color dark brown; draws the objects right into the window, or into the picture of `scene.rs` when the player chose fewer pixels; the overlay comes last, always in the resolution of the window |
 | `src/shaders/mesh.wgsl` | Camera uniform, texture and sampler, transform as an immediate; cuts away pixels with alpha below 0.5 on solid meshes. Text preserves partial coverage for blending |
+| `src/shaders/scene.wgsl` | One triangle over the whole window that shows the finished 3D picture, smoothly stretched |
 | `src/shaders/overlay.wgsl` | Letters from the atlas, round plate corners faded over one pixel |

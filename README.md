@@ -24,21 +24,22 @@ That way the same rules run in a simple text version in the console and in the 3
 
 Works today:
 
-- A window and frame loop (on Linux; Windows isn't tested yet)
+- A window and frame loop on Windows and Linux (fullscreen isn't tested on Linux yet)
 - 3D drawing with one fixed camera, depth and textures (PNG)
 - Rounded discs with a recessed face and a closed base
 - Transparent artwork and text on 3D surfaces using the loaded font
 - Screen picking on horizontal planes so each game can test its own shapes
+- A window with a chosen size, or fullscreen with a chosen resolution, which a game can change while it runs
+- A settings file (TOML), and the language of the player's computer
 - Text on the screen, on plates with round corners, at the same spot in every window size
 - Texts from language files (Fluent), so a game can be translated
-- Keyboard input that follows the keyboard layout, including the Left and Right arrow keys
-- The mouse: where it is, left clicks, and which label lies under it, so labels can be buttons
+- Keyboard input that follows the keyboard layout, including the arrow keys
+- The mouse: where it is, left clicks, whether the button is held, and which label or plate lies under it, so they can be buttons or sliders
 - Movement: things move and turn over time, softly starting and stopping, on a straight line or in an arc, one movement after the other
 
 Still to come:
 
 - Light, and models loaded from files (glTF)
-- A settings file (TOML), with keys that can be changed and the language
 
 Later: animated characters, sound and music, controller support and Steam features.
 
@@ -66,6 +67,11 @@ Unless you explicitly state otherwise, any contribution intentionally submitted 
 
 ### Unreleased
 
+- `Game::window` is new: it says how the window opens (`WindowMode`, a size, or fullscreen with a resolution for the 3D picture; texts always stay sharp). It has a default, a window of 1280 × 720, so other games don't change. `Engine::set_window` changes the window later, and `Engine::screen` tells how big the screen is, in pixels and in points
+- `SettingsFile` reads and writes a small TOML file, and `system_language` tells the language of the player's computer
+- `Engine::mouse_held` tells whether the left mouse button is held
+- `Engine::plates` holds colored rectangles with round corners, drawn under the labels; `Engine::plate_at` tells which one lies at a point
+- `Key::ArrowUp` and `Key::ArrowDown` are now reported to games. Update exhaustive matches on `Key` to handle them
 - `Engine::point_at_height` converts screen coordinates into a visible point on a horizontal plane
 - `Engine::load_decal` blends transparent artwork over solid surfaces and `Engine::solid_texture` creates a single-color texture
 - Text textures blend over solid surfaces so partially covered pixels soften the edges of letters

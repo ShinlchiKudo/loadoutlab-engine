@@ -15,6 +15,8 @@ pub enum Key {
     Backspace,
     ArrowLeft,
     ArrowRight,
+    ArrowUp,
+    ArrowDown,
 }
 
 /// Turns winit's key into the engine's `Key`; `None` for keys no game uses yet.
@@ -28,6 +30,27 @@ pub(crate) fn key_from(key: &WinitKey) -> Option<Key> {
         WinitKey::Named(NamedKey::Backspace) => Some(Key::Backspace),
         WinitKey::Named(NamedKey::ArrowLeft) => Some(Key::ArrowLeft),
         WinitKey::Named(NamedKey::ArrowRight) => Some(Key::ArrowRight),
+        WinitKey::Named(NamedKey::ArrowUp) => Some(Key::ArrowUp),
+        WinitKey::Named(NamedKey::ArrowDown) => Some(Key::ArrowDown),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_arrow_key_is_reported_as_itself() {
+        for (named, key) in [
+            (NamedKey::ArrowLeft, Key::ArrowLeft),
+            (NamedKey::ArrowRight, Key::ArrowRight),
+            (NamedKey::ArrowUp, Key::ArrowUp),
+            (NamedKey::ArrowDown, Key::ArrowDown),
+        ] {
+            assert_eq!(key_from(&WinitKey::Named(named)), Some(key));
+        }
+        // "Press any key" must not react to these.
+        assert_eq!(key_from(&WinitKey::Named(NamedKey::Shift)), None);
     }
 }

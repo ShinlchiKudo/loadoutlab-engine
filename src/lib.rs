@@ -1,8 +1,8 @@
 //! Loadout Lab Engine: a small 3D engine for single-player card games.
 //!
 //! A game implements [`Game`] and starts with [`run`]. The engine opens the window, draws the
-//! game's objects and labels every frame and tells the game which keys were pressed and
-//! where the player clicked.
+//! game's objects, plates and labels every frame and tells the game which keys were pressed
+//! and where the player clicked.
 
 mod camera;
 mod engine;
@@ -13,9 +13,13 @@ mod mesh;
 mod motion;
 mod object;
 mod overlay;
+mod plate;
 mod renderer;
+mod scene;
+mod settings;
 mod texts;
 mod texture;
+mod window;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -25,7 +29,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
-use winit::window::{Window, WindowId};
+use winit::window::{Window, WindowAttributes, WindowId};
 
 pub use engine::Engine;
 pub use input::Key;
@@ -33,8 +37,11 @@ pub use label::{Anchor, Label};
 pub use mesh::MeshId;
 pub use motion::{Move, Mover, Pose, ease_in_out};
 pub use object::Object;
+pub use plate::Plate;
+pub use settings::{SettingValue, SettingsFile, system_language};
 pub use texts::{TextValue, Texts};
 pub use texture::TextureId;
+pub use window::{Screen, WindowMode};
 
 /// The math library of the engine (vectors and matrices). Games use it through the engine,
 /// so both always use the same version.
@@ -47,6 +54,12 @@ const LONGEST_FRAME: f32 = 0.1;
 /// A game on the engine. The engine creates it once the window is open and tells it what
 /// the player does.
 pub trait Game {
+    /// How the window opens. Called once, before there is an engine; a game with settings
+    /// reads them here. Later `engine.set_window` changes it.
+    fn window() -> WindowMode {
+        WindowMode::default()
+    }
+
     /// Creates the game: load images, build meshes, set the camera, fill `engine.objects`.
     fn start(engine: &mut Engine) -> Self;
 
@@ -76,6 +89,17 @@ pub fn run<G: Game>(title: &str) {
     event_loop.run_app(&mut app).expect("the event loop failed");
 }
 
+/// The window as the game wants it to open.
+fn attributes(title: &str, mode: WindowMode) -> WindowAttributes {
+    let attributes = Window::default_attributes().with_title(title);
+    match mode {
+        WindowMode::Window { width, height } => {
+            attributes.with_inner_size(LogicalSize::new(width, height))
+        }
+        WindowMode::Fullscreen { .. } => attributes.with_fullscreen(Some(window::fullscreen())),
+    }
+}
+
 /// The state of the engine. It holds the window, the engine and the game once they exist.
 struct App<G> {
     /// The window's title.
@@ -95,9 +119,8 @@ impl<G: Game> ApplicationHandler for App<G> {
     /// game the first time.
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_none() {
-            let attributes = Window::default_attributes()
-                .with_title(self.title.as_str())
-                .with_inner_size(LogicalSize::new(1280.0, 720.0));
+            let mode = G::window();
+            let attributes = attributes(&self.title, mode);
             // Arc: the window is shared by the app and the renderer.
             let window = Arc::new(
                 event_loop
@@ -105,6 +128,8 @@ impl<G: Game> ApplicationHandler for App<G> {
                     .expect("could not create the window"),
             );
             let mut engine = Engine::new(window.clone(), event_loop.owned_display_handle());
+            engine.set_resolution(mode.resolution());
+            engine.set_screen(window::screen(&window));
             self.game = Some(G::start(&mut engine));
             self.engine = Some(engine);
             // Loading took a while; the first frame starts counting now.
@@ -125,6 +150,17 @@ impl<G: Game> ApplicationHandler for App<G> {
             WindowEvent::CloseRequested => event_loop.exit(),
             // The window got a new size: the renderer must follow.
             WindowEvent::Resized(size) => engine.resize(size.width, size.height),
+            // Maybe the player moved the window to another screen. Some systems only know the
+            // screen once the window is there, so coming to the front asks again, too.
+            WindowEvent::Moved(_)
+            | WindowEvent::ScaleFactorChanged { .. }
+            | WindowEvent::Focused(true) => {
+                if let Some(window) = &self.window {
+                    engine.set_screen(window::screen(window));
+                }
+            }
+            // Another window came to the front: this one won't hear when the button goes up.
+            WindowEvent::Focused(false) => engine.set_mouse_held(false),
             // A key went down: tell the game, but not the repeats while it is held.
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == ElementState::Pressed
@@ -147,10 +183,16 @@ impl<G: Game> ApplicationHandler for App<G> {
                 button: MouseButton::Left,
                 ..
             } => {
+                engine.set_mouse_held(true);
                 if let Some(position) = engine.mouse() {
                     game.clicked(position, engine);
                 }
             }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: MouseButton::Left,
+                ..
+            } => engine.set_mouse_held(false),
             // Time for a new frame: let the game move on, draw it, then ask for the next one
             // (the frame loop).
             WindowEvent::RedrawRequested => {
@@ -164,6 +206,13 @@ impl<G: Game> ApplicationHandler for App<G> {
             }
             // All other events are ignored for now.
             _ => {}
+        }
+        // The game asked for another window (see `Engine::set_window`).
+        if let Some(mode) = engine.take_window_mode()
+            && let Some(window) = &self.window
+        {
+            engine.set_resolution(mode.resolution());
+            window::set_mode(window, mode);
         }
         // The game asked to stop (see `Engine::close`).
         if engine.closing() {

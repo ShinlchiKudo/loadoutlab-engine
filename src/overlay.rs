@@ -1,4 +1,4 @@
-//! The overlay: draws the labels flat over the finished 3D picture.
+//! The overlay: draws the plates and labels flat over the finished 3D picture.
 //!
 //! Every plate and every letter is a rectangle of two triangles. They are built again for
 //! every frame, so a label can change at any time.
@@ -8,6 +8,7 @@ use glam::Vec2;
 
 use crate::font::Font;
 use crate::label::{Anchor, Label};
+use crate::plate::{self, Plate};
 
 /// The size of the screen labels are planned for (see label.rs).
 const PLANNED_SIZE: Vec2 = Vec2::new(1920.0, 1080.0);
@@ -132,24 +133,29 @@ impl Overlay {
         Some((area.to_units(corner), size / area.scale))
     }
 
-    /// Draws the labels over what is already in `view`.
+    /// Draws the plates and then the labels over what is already in `view`.
     pub fn draw(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
-        labels: &[Label],
+        (plates, labels): (&[Plate], &[Label]),
         area: Area,
     ) {
         let Some(font) = &mut self.font else {
             return;
         };
-        let vertices = build(font, queue, labels, area).unwrap_or_else(|| {
+        let letters = build(font, queue, labels, area).unwrap_or_else(|| {
             // The atlas was full: empty it and draw this frame's letters into it again.
             font.clear();
             build(font, queue, labels, area).unwrap_or_default()
         });
+        let mut vertices = Vec::with_capacity(6 * plates.len() + letters.len());
+        for plate in plates {
+            push_plate(&mut vertices, area, plate);
+        }
+        vertices.extend(letters);
         if vertices.is_empty() {
             return;
         }
@@ -200,6 +206,25 @@ fn top_left(label: &Label, size: Vec2, area: Area) -> Vec2 {
     };
     // Whole pixels, so the letters stay sharp.
     (area.to_pixels(label.position) - size * Vec2::new(shift, 0.5)).round()
+}
+
+/// Adds the rectangle of one plate.
+fn push_plate(vertices: &mut Vec<OverlayVertex>, area: Area, plate: &Plate) {
+    // Whole pixels, so the edges stay sharp.
+    let size = (plate.size * area.scale).round().max(Vec2::ONE);
+    let corner = (area.to_pixels(plate.center) - size / 2.0).round();
+    let half = size / 2.0;
+    let radius = (plate::CORNER * area.scale).min(half.min_element());
+    let shape = [half.x, half.y, radius];
+    push_rectangle(
+        vertices,
+        area,
+        corner,
+        size,
+        (-half, half),
+        plate.color,
+        shape,
+    );
 }
 
 /// Builds the rectangles of all labels: first a label's plate, then its letters, so the text

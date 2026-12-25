@@ -1,4 +1,4 @@
-//! The camera: the player's eyes at the table. It never moves.
+//! The camera: the player's eyes. It stays where the game puts it.
 //!
 //! Units are meters: x points right, y up, z towards the player.
 //! The middle of the table top is at (0, 0, 0).
@@ -13,7 +13,7 @@ const NEAR: f32 = 0.05;
 /// The farthest distance the camera sees, in meters; the whole room fits inside.
 const FAR: f32 = 20.0;
 
-/// The fixed camera at the player's seat, looking across the table at the dealer.
+/// The camera. At the start it is at the player's seat, looking across the table at the dealer.
 pub struct Camera {
     /// Where the player's eyes are.
     eye: Vec3,
