@@ -42,6 +42,8 @@ pub struct Engine {
     screen: Option<Screen>,
     /// The window the game asked for, until the window has changed.
     window_mode: Option<WindowMode>,
+    /// The most frames per second the game wants; `None` is as many as possible.
+    frame_rate: Option<u32>,
     /// True once the game wants to stop.
     closing: bool,
 }
@@ -63,6 +65,7 @@ impl Engine {
             mouse_held: false,
             screen: None,
             window_mode: None,
+            frame_rate: None,
             closing: false,
         }
     }
@@ -214,6 +217,23 @@ impl Engine {
     /// How big the screen is that the window is on; `None` when the system doesn't tell.
     pub fn screen(&self) -> Option<Screen> {
         self.screen
+    }
+
+    /// VSync: with it every frame waits for the screen, so no picture is ever torn and there
+    /// are never more frames than the screen can show. It is on until a game turns it off.
+    pub fn set_vsync(&mut self, on: bool) {
+        self.renderer.set_vsync(on);
+    }
+
+    /// Limits the frames per second; `None` means no limit. With VSync the screen limits them
+    /// as well, and the smaller number counts.
+    pub fn set_frame_rate(&mut self, limit: Option<u32>) {
+        self.frame_rate = limit;
+    }
+
+    /// The most frames per second the game wants.
+    pub(crate) fn frame_rate(&self) -> Option<u32> {
+        self.frame_rate
     }
 
     /// Closes the window after this frame; the program ends.

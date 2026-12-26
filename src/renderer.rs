@@ -101,10 +101,11 @@ impl Renderer {
             ..Default::default()
         }))
         .expect("could not open the graphics card");
-        // The default config uses VSync, so a frame waits for the screen's refresh.
-        let config = surface
+        let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .expect("the surface does not fit this graphics card");
+        // The default config takes whatever the driver names first, and that isn't always VSync.
+        config.present_mode = present_mode(true);
         surface.configure(&device, &config);
         let depth_view = create_depth_view(&device, config.width, config.height);
         let camera = Camera::new(config.width, config.height);
@@ -220,6 +221,15 @@ impl Renderer {
         // The camera follows the window's new shape, so nothing gets stretched.
         self.camera.resize(width, height);
         self.write_camera();
+    }
+
+    /// Turns VSync on or off.
+    pub fn set_vsync(&mut self, on: bool) {
+        let mode = present_mode(on);
+        if self.config.present_mode != mode {
+            self.config.present_mode = mode;
+            self.surface.configure(&self.device, &self.config);
+        }
     }
 
     /// Sets the resolution of the 3D picture; `None` is the one of the window.
@@ -347,6 +357,16 @@ impl Renderer {
         );
         self.queue.submit([encoder.finish()]);
         self.queue.present(frame);
+    }
+}
+
+/// How finished frames get to the screen. With VSync they wait in line for it, which every
+/// driver can do. Without it they go out as fast as the driver allows.
+fn present_mode(vsync: bool) -> wgpu::PresentMode {
+    if vsync {
+        wgpu::PresentMode::Fifo
+    } else {
+        wgpu::PresentMode::AutoNoVsync
     }
 }
 

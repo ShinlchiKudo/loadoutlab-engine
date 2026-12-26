@@ -13,6 +13,7 @@ mod mesh;
 mod motion;
 mod object;
 mod overlay;
+mod pace;
 mod plate;
 mod renderer;
 mod scene;
@@ -28,7 +29,7 @@ use glam::Vec2;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowAttributes, WindowId};
 
 pub use engine::Engine;
@@ -42,6 +43,8 @@ pub use settings::{SettingValue, SettingsFile, system_language};
 pub use texts::{TextValue, Texts};
 pub use texture::TextureId;
 pub use window::{Screen, WindowMode};
+
+use pace::Pace;
 
 /// The math library of the engine (vectors and matrices). Games use it through the engine,
 /// so both always use the same version.
@@ -85,6 +88,8 @@ pub fn run<G: Game>(title: &str) {
         engine: None,
         game: None,
         last_frame: Instant::now(),
+        pace: Pace::new(Instant::now()),
+        next_frame: None,
     };
     event_loop.run_app(&mut app).expect("the event loop failed");
 }
@@ -112,6 +117,10 @@ struct App<G> {
     game: Option<G>,
     /// When the last frame was drawn, to know how much time has passed since.
     last_frame: Instant,
+    /// Plans the frames when the game limits them.
+    pace: Pace,
+    /// When the next frame starts, while the engine waits for it.
+    next_frame: Option<Instant>,
 }
 
 impl<G: Game> ApplicationHandler for App<G> {
@@ -194,14 +203,18 @@ impl<G: Game> ApplicationHandler for App<G> {
                 ..
             } => engine.set_mouse_held(false),
             // Time for a new frame: let the game move on, draw it, then ask for the next one
-            // (the frame loop).
+            // or plan it (the frame loop).
             WindowEvent::RedrawRequested => {
                 let seconds = self.last_frame.elapsed().as_secs_f32().min(LONGEST_FRAME);
                 self.last_frame = Instant::now();
                 game.update(seconds, engine);
                 engine.render();
-                if let Some(window) = &self.window {
-                    window.request_redraw();
+                self.next_frame = self.pace.next(Instant::now(), engine.frame_rate());
+                match (self.next_frame, &self.window) {
+                    // Sleep until then; `about_to_wait` asks for the frame.
+                    (Some(time), _) => event_loop.set_control_flow(ControlFlow::WaitUntil(time)),
+                    (None, Some(window)) => window.request_redraw(),
+                    (None, None) => {}
                 }
             }
             // All other events are ignored for now.
@@ -217,6 +230,18 @@ impl<G: Game> ApplicationHandler for App<G> {
         // The game asked to stop (see `Engine::close`).
         if engine.closing() {
             event_loop.exit();
+        }
+    }
+
+    /// Called by winit whenever all events are handled, also when the time of a planned frame
+    /// has come: then it asks for that frame.
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.next_frame.is_some_and(|time| time <= Instant::now()) {
+            self.next_frame = None;
+            event_loop.set_control_flow(ControlFlow::Wait);
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
         }
     }
 }

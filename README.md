@@ -24,12 +24,13 @@ That way the same rules run in a simple text version in the console and in the 3
 
 Works today:
 
-- A window and frame loop on Windows and Linux (fullscreen isn't tested on Linux yet)
+- A window and frame loop on Windows and Linux (on Linux, fullscreen is tested only in the resolution of the screen)
 - 3D drawing with one fixed camera, depth and textures (PNG)
 - Rounded discs with a recessed face and a closed base
 - Transparent artwork and text on 3D surfaces using the loaded font
 - Screen picking on horizontal planes so each game can test its own shapes
 - A window with a chosen size, or fullscreen with a chosen resolution, which a game can change while it runs
+- VSync on or off, and a limit for the frame rate
 - A settings file (TOML), and the language of the player's computer
 - Text on the screen, on plates with round corners, at the same spot in every window size
 - Texts from language files (Fluent), so a game can be translated
@@ -67,6 +68,7 @@ Unless you explicitly state otherwise, any contribution intentionally submitted 
 
 ### Unreleased
 
+- `Engine::set_vsync` switches VSync on and off, and `Engine::set_frame_rate` limits the frames per second. VSync is on until a game says otherwise; before, it depended on the graphics driver
 - `Game::window` is new: it says how the window opens (`WindowMode`, a size, or fullscreen with a resolution for the 3D picture; texts always stay sharp). It has a default, a window of 1280 × 720, so other games don't change. `Engine::set_window` changes the window later, and `Engine::screen` tells how big the screen is, in pixels and in points
 - `SettingsFile` reads and writes a small TOML file, and `system_language` tells the language of the player's computer
 - `Engine::mouse_held` tells whether the left mouse button is held
