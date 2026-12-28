@@ -39,7 +39,7 @@ struct ShadowCorner {
 // Draws a corner into the shadow map: tha lamp is a second camera that looks down at the table.
 @vertex
 fn vs_shadow(in: VertexInput) -> ShadowCorner {
-    let place = (object.transform * vec4<f32>(in.position, 1.0)).xyz;
+    let place = vec4<f32>(in.position, 1.0) * object.transform;
     let point = landing(place);
     let at = (point.xy - frame.area.xy) / frame.area.zw;    // From 0 to 1 across the map.
     let spot = vec3<f32>(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.5 - 0.5 * point.z);

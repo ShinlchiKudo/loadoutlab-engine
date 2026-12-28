@@ -204,7 +204,7 @@ impl ShadowMap {
 }
 
 /// An empty map: first something is drawn into it, then a shader reads it.
-fn create_map(
+pub(crate) fn create_map(
     device: &wgpu::Device,
     label: &str,
     (width, height): (u32, u32),
@@ -229,7 +229,7 @@ fn create_map(
 }
 
 /// One socket for the shader that colors the pixels.
-fn layout_entry(binding: u32, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {
+pub(crate) fn layout_entry(binding: u32, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -239,7 +239,7 @@ fn layout_entry(binding: u32, ty: wgpu::BindingType) -> wgpu::BindGroupLayoutEnt
 }
 
 /// The plug for a map.
-fn entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
+pub(crate) fn entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
     wgpu::BindGroupEntry {
         binding,
         resource: wgpu::BindingResource::TextureView(view),
@@ -247,14 +247,14 @@ fn entry(binding: u32, view: &wgpu::TextureView) -> wgpu::BindGroupEntry<'_> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use wgpu::naga::front::wgsl;
     use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
 
     use super::{BLOCK, SIZE};
 
     /// Reads a shader and checks it as strictly as wgpu does when the game starts.
-    fn check(shader: &str) {
+    pub(crate) fn check(shader: &str) {
         let module = match wgsl::parse_str(shader) {
             Ok(module) => module,
             Err(error) => panic!("{}", error.emit_to_string(shader)),

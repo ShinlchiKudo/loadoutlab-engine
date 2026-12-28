@@ -14,21 +14,23 @@ pub enum Smoothing {
     Msaa2,  // Two samples per pixel: MSAA, short for multisample anti-aliasing.
     Msaa4,  // Four samples per pixel.
     Msaa8,  // Eight samples per pixel.
+    Taa,    // One sample per pixel, mixed with the frames before (see taa.rs).
 }
 
 impl Smoothing {
     /// All of them, from the weakest to the strongest.
-    pub const ALL: [Smoothing; 4] = [
+    pub const ALL: [Smoothing; 5] = [
         Smoothing::Off,
         Smoothing::Msaa2,
         Smoothing::Msaa4,
         Smoothing::Msaa8,
+        Smoothing::Taa,
     ];
 
     /// How many samples every pixel gets.
     pub(crate) fn samples(self) -> u32 {
         match self {
-            Smoothing::Off => 1,
+            Smoothing::Off | Smoothing::Taa => 1,
             Smoothing::Msaa2 => 2,
             Smoothing::Msaa4 => 4,
             Smoothing::Msaa8 => 8,
@@ -97,11 +99,12 @@ pub(crate) fn create_target(
 
 #[cfg(test)]
 mod tests {
-    use super::Smoothing::{self, Msaa2, Msaa4, Msaa8, Off};
+    use super::Smoothing::{self, Msaa2, Msaa4, Msaa8, Off, Taa};
 
     #[test]
-    fn every_kind_has_more_samples_than_the_one_before() {
-        assert_eq!(Smoothing::ALL.map(Smoothing::samples), [1, 2, 4, 8]);
+    fn every_msaa_has_more_samples_than_the_one_before() {
+        // TAA needs only one, because it mixes several frames.
+        assert_eq!(Smoothing::ALL.map(Smoothing::samples), [1, 2, 4, 8, 1]);
         assert!(Smoothing::ALL.is_sorted());
     }
 
@@ -112,5 +115,7 @@ mod tests {
         assert_eq!(Msaa2.among(&[Off, Msaa4]), Off);
         assert_eq!(Off.among(&Smoothing::ALL), Off);
         assert_eq!(Msaa4.among(&[]), Off);
+        assert_eq!(Taa.among(&Smoothing::ALL), Taa);
+        assert_eq!(Taa.among(&[Off, Msaa4]), Msaa4);
     }
 }

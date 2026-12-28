@@ -179,6 +179,7 @@ impl Engine {
     /// Says how the lamp mirrors in everything with this texture, for example in gold or wood.
     pub fn set_shine(&mut self, texture: TextureId, shine: Shine) {
         self.textures[texture.0].shine = shine;
+        self.renderer.changed();
     }
 
     /// Where a point at the table appears on the screen, in the units of the labels

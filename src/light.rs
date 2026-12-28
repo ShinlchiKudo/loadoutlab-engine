@@ -84,6 +84,8 @@ impl Shine {
 #[derive(Debug, Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(crate) struct Frame {
     view_projection: Mat4,
+    steady: Mat4,   // The camera's matrix without the small shift of TAA,
+    before: Mat4,   // and the same in the last frame.
     eye: Vec4,
     lamp: Vec4,
     color: Vec4,
@@ -98,8 +100,11 @@ impl Frame {
     /// Packs the camera and the light.
     pub(crate) fn new(camera: &Camera, light: &Light) -> Self {
         let shadow = light.shadow;
+        let view_projection = camera.view_projection();
         Self {
-            view_projection: camera.view_projection(),
+            view_projection,
+            steady: view_projection,
+            before: view_projection,
             eye: camera.eye().extend(0.0),
             lamp: light.lamp.extend(0.0),
             color: light.color.extend(0.0),
@@ -107,6 +112,16 @@ impl Frame {
             circle: Vec4::new(light.middle.x, light.middle.y, light.reach, light.edge),
             area: Vec4::new(shadow.corner.x, shadow.corner.y, shadow.size.x, shadow.size.y),
             shadow: Vec4::new(shadow.strength, shadow.lamp, shadow.contact, 0.0),
+        }
+    }
+
+    /// The same for a frame of TAA: the picture shifts by `shift`, and `before` is the camera's
+    /// matrix in the last frame.
+    pub(crate) fn shifted(self, shift: Vec2, before: Mat4) -> Self {
+        Self {
+            view_projection: Mat4::from_translation(shift.extend(0.0)) * self.steady,
+            before,
+            ..self
         }
     }
 }
@@ -117,8 +132,8 @@ mod tests {
 
     #[test]
     fn the_frame_is_as_big_as_in_the_shader() {
-        // One 4 x 4 matrix and seven packs of four numbers, 4 bytes each.
-        assert_eq!(std::mem::size_of::<Frame>(), (16 + 7 * 4) * 4);
+        // Three 4 x 4 matrices and seven packs of four numbers, 4 bytes each.
+        assert_eq!(std::mem::size_of::<Frame>(), (3 * 16 + 7 * 4) * 4);
 
     }
 }

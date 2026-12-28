@@ -3,7 +3,7 @@
 use std::io;
 use std::sync::Arc;
 
-use glam::{Mat4, Vec2, Vec3};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 use image::RgbaImage;
 use wgpu::util::DeviceExt;
 use winit::event_loop::OwnedDisplayHandle;
@@ -21,6 +21,7 @@ use crate::plate::Plate;
 use crate::scene::{self, Scene};
 use crate::shadow::ShadowMap;
 use crate::smoothing::{self, Smoothing};
+use crate::taa::{self, Taa};
 use crate::texture::{self, Texture};
 
 /// The pixel format of the depth buffer: one 32-bit float per pixel.
@@ -41,17 +42,27 @@ pub(crate) const SHADER: &str = concat! (
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct ObjectData {
-    transform: Mat4,    // Moves the shape to its place at the table.
-    shine: [f32; 4],    // How the lamp mirrors in it.
+    transform: [Vec4; 3],   // Moves the shape to its place at the table,
+    before: [Vec4; 3],      // and to where it was in the last frame.
+    shine: [f32; 4],        // How the lamp mirrors in it.
 }
 
 impl ObjectData {
-    fn new(object: &Object, texture: &Texture) -> Self {
+    /// `before` is the transform of the object in the last frame.
+    fn new(object: &Object, before: Mat4, texture: &Texture) -> Self {
         Self {
-            transform: object.transform,
+            transform: rows(object.transform),
+            before: rows(before),
             shine: texture.shine.pack(),
         }
     }
+}
+
+/// The first three rows of a transform. The fourth is always (0, 0, 0, 1), and without it two
+/// transforms fit into the 128 bytes of immediates that every graphics card has.
+fn rows(transform: Mat4) -> [Vec4; 3] {
+    let transform = transform.transpose();
+    [transform.x_axis, transform.y_axis, transform.z_axis]
 }
 
 /// Everything needed to draw into the window.
@@ -87,6 +98,10 @@ pub struct Renderer {
 
     /// The recipe for stretching that picture over the window.
     stretch: wgpu::RenderPipeline,
+
+    /// The pictures of TAA while it is on, and how they are mixed.
+    taa: Option<Taa>,
+    taa_recipes: taa::Recipes,
 
     /// Where the game is seen from.
     camera: Camera,
@@ -186,6 +201,7 @@ impl Renderer {
             create_mesh_pipelines(&device, config.format, &shader, &mesh_layout, smoothing);
         let overlay = Overlay::new(&device, config.format, &texture_layout);
         let stretch = scene::create_pipeline(&device, config.format, &texture_layout);
+        let taa_recipes = taa::Recipes::new(&device, config.format, &texture_layout);
         Self {
             surface,
             device,
@@ -198,6 +214,8 @@ impl Renderer {
             resolution: None,
             scene: None,
             stretch,
+            taa: None,
+            taa_recipes,
             camera,
             light: Light::default(),
             shadows,
@@ -303,6 +321,14 @@ impl Renderer {
     pub fn set_light(&mut self, light: Light) {
         self.light = light;
         self.write_camera();
+        self.changed();
+    }
+
+    /// Something looks different now without having moved. TAA has to know that.
+    pub fn changed(&mut self) {
+        if let Some(taa) = &mut self.taa {
+            taa.changed();
+        }
     }
 
     /// Adapts the surface to a new window size.
@@ -356,6 +382,8 @@ impl Renderer {
                 smoothing,
             );
             self.fit_scene();
+            // TAA shifts the camera a little; without it the camera stands still again.
+            self.write_camera();
         }
     }
 
@@ -364,6 +392,24 @@ impl Renderer {
     fn fit_scene(&mut self) {
         let window = (self.config.width, self.config.height);
         let size = scene::size(window, self.resolution);
+        // TAA has pictures of its own, in every size.
+        self.taa = (self.smoothing == Smoothing::Taa).then(|| {
+            Taa::new(
+                &self.device,
+                &self.taa_recipes,
+                self.config.format,
+                DEPTH_FORMAT,
+                &self.texture_layout,
+                &self.sampler,
+                size,
+            )
+        });
+        if let Some(taa) = &self.taa {
+            self.depth_view = taa.depth().clone();
+            self.samples = None;
+            self.scene = None;
+            return;
+        }
         // The depth buffer must be exactly as big as the picture and have as many samples.
         let samples = self.smoothing.samples();
         let target =
@@ -414,11 +460,24 @@ impl Renderer {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        // TAA shifts the camera a little and remembers where everything was in the last frame.
+        // Without it that doesn't matter.
+        let places = match &mut self.taa {
+            Some(taa) => {
+                let plan = taa.next(self.camera.view_projection(), objects);
+                let frame = Frame::new(&self.camera, &self.light).shifted(plan.shift, plan.camera);
+                self.queue
+                    .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&frame));
+                plan.places
+            }
+            None => objects.iter().map(|object| object.transform).collect(),
+        };
+        let objects = || objects.iter().zip(places.iter().copied());
         // Plugs in the texture of an object and draws it.
-        let draw = |pass: &mut wgpu::RenderPass<'_>, object: &Object| {
+        let draw = |pass: &mut wgpu::RenderPass<'_>, object: &Object, before: Mat4| {
             let texture = &textures[object.texture.0];
             pass.set_bind_group(1, texture.bind_group(), &[]);
-            let data = ObjectData::new(object, texture);
+            let data = ObjectData::new(object, before, texture);
             pass.set_immediates(0, bytemuck::bytes_of(&data));
             meshes[object.mesh.0].draw(pass);
         };
@@ -426,9 +485,9 @@ impl Renderer {
         if self.light.shadow.strength > 0.0 {
             let mut pass = self.shadows.begin(&mut encoder);
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
-            for object in objects {
+            for (object, before) in objects() {
                 if !textures[object.texture.0].blend {
-                    draw(&mut pass, object);
+                    draw(&mut pass, object, before);
                 }
             }
             drop(pass);
@@ -442,32 +501,52 @@ impl Renderer {
             Some(samples) => (samples, Some(picture), wgpu::StoreOp::Discard),
             None => (picture, None, wgpu::StoreOp::Store),
         };
+        // The room behind the table: a dark brown.
+        let room = wgpu::Color {
+            r: 0.03,
+            g: 0.02,
+            b: 0.015,
+            a: 1.0,
+        };
+        let attachment = |view, resolve_target, color, store| {
+            Some(wgpu::RenderPassColorAttachment {
+                view,
+                depth_slice: None,
+                resolve_target,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(color),
+                    store,
+                },
+            })
+        };
+        // TAA also needs to know how far every pixel moved; the room doesn't.
+        let attachments = match &self.taa {
+            Some(taa) => {
+                let [color, motion] = taa.targets();
+                let still = wgpu::Color::TRANSPARENT;
+                vec![
+                    attachment(color, None, room, wgpu::StoreOp::Store),
+                    attachment(motion, None, still, wgpu::StoreOp::Store),
+                ]
+            }
+            None => vec![attachment(target, resolve_target, room, store)],
+        };
         // The render pass lives in its own block, so it ends before encoder.finish().
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("main"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    depth_slice: None,
-                    resolve_target,
-                    ops: wgpu::Operations {
-                        // The room behind the table: a dark brown.
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.03,
-                            g: 0.02,
-                            b: 0.015,
-                            a: 1.0,
-                        }),
-                        store,
-                    },
-                })],
+                color_attachments: &attachments,
                 // Every frame the depth buffer starts at 1.0, the farthest possible.
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth_view,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
-                        // The depth values aren't needed after this frame.
-                        store: wgpu::StoreOp::Discard,
+                        // Only TAA needs the depth values after this pass.
+                        store: if self.taa.is_some() {
+                            wgpu::StoreOp::Store
+                        } else {
+                            wgpu::StoreOp::Discard
+                        },
                     }),
                     stencil_ops: None,
                 }),
@@ -478,15 +557,18 @@ impl Renderer {
             // Blend letters only after the surface behind them has written its depth.
             for (blend, pipeline) in [(false, &self.pipeline), (true, &self.text_pipeline)] {
                 pass.set_pipeline(pipeline);
-                for object in objects {
+                for (object, before) in objects() {
                     if textures[object.texture.0].blend == blend {
-                        draw(&mut pass, object);
+                        draw(&mut pass, object, before);
                     }
                 }
             }
         }
         if let Some(scene) = &self.scene {
             scene.stretch(&mut encoder, &self.stretch, &view);
+        }
+        if let Some(taa) = &mut self.taa {
+            taa.finish(&mut encoder, &self.taa_recipes, &view);
         }
         // Plates, pictures and labels come last, in a render pass of their own without a depth buffer.
         let area = self.area();
@@ -541,6 +623,24 @@ fn create_mesh_pipelines(
 ) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
     let samples = smoothing.samples();
     let build = |entry: &str, blend: wgpu::BlendState, write_depth: bool| {
+        let mut targets = vec![Some(wgpu::ColorTargetState {
+            format,
+            blend: Some(blend),
+            // The picture itself is never see-through.
+            write_mask: wgpu::ColorWrites::COLOR,
+        })];
+        // For TAA solid things also write how far they moved. Prints move with what is below them.
+        if smoothing == Smoothing::Taa {
+            targets.push(Some(wgpu::ColorTargetState {
+                format: taa::MOTION_FORMAT,
+                blend: None,
+                write_mask: if write_depth {
+                    wgpu::ColorWrites::ALL
+                } else {
+                    wgpu::ColorWrites::empty()
+                },
+            }));
+        }
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(entry),
             layout: Some(layout),
@@ -577,18 +677,17 @@ fn create_mesh_pipelines(
                 module: shader,
                 entry_point: Some(entry),
                 compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: Some(blend),
-                    // The picture itself is never see-through.
-                    write_mask: wgpu::ColorWrites::COLOR,
-                })],
+                targets: &targets,
             }),
             multiview_mask: None,
             cache: None,
         })
     };
-    let solid = if samples > 1 { "fs_smooth" } else { "fs_main" };
+    let solid = match smoothing {
+        Smoothing::Off => "fs_main",
+        Smoothing::Msaa2 | Smoothing::Msaa4 | Smoothing::Msaa8 => "fs_smooth",
+        Smoothing::Taa => "fs_moving",
+    };
     (
         build(solid, wgpu::BlendState::REPLACE, true),
         build("fs_text", wgpu::BlendState::ALPHA_BLENDING, false),
@@ -631,4 +730,13 @@ fn create_camera_binding(
         }],
     });
     (buffer, layout, bind_group)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_card_has_room_for_the_data_of_an_object() {
+        assert_eq!(super::IMMEDIATE_SIZE, 2 * 48 + 16);
+        assert!(super::IMMEDIATE_SIZE <= 128);
+    }
 }

@@ -29,7 +29,7 @@ Works today:
 - Rounded discs with a recessed face and a closed base
 - Transparent artwork and text on 3D surfaces using the loaded font
 - Light: one lamp over the table, soft shadows, and surfaces that shine like gold or stay matte like cloth
-- Edge smoothing (MSAA 2×, 4× or 8×, as far as the graphics card can do it), which a game can change while it runs
+- Edge smoothing (MSAA 2×, 4× or 8×, as far as the graphics card can do it, or TAA), which a game can change while it runs
 - Screen picking on horizontal planes so each game can test its own shapes
 - A window with a chosen size, or fullscreen with a chosen resolution, which a game can change while it runs
 - VSync on or off, and a limit for the frame rate
@@ -70,6 +70,7 @@ Unless you explicitly state otherwise, any contribution intentionally submitted 
 
 ### Unreleased
 
+- `Smoothing::Taa` smooths the edges with the frames before (TAA). For that the engine has to find moving things again: `Object::thing` names the thing an object belongs to (`Thing`, for example `("card", 17)`). Existing `Object` literals need `thing: None`
 - `Engine::set_smoothing` smooths the edges of everything at the table (`Smoothing`: off, or MSAA with 2, 4 or 8 samples per pixel), and `Engine::smoothings` tells which kinds the graphics card can do. It is off until a game turns it on
 - `Light::shadow` lets things throw soft shadows (`Shadow`). `Shadow::NONE`, the default, draws none
 - `Engine::set_light` sets one lamp and the light of the room (`Light`), and `Engine::set_shine` says how the lamp mirrors in a texture (`Shine`). Without them images look as they are. The sides of `cuboid` and `rounded_disc` are no longer painted darker; the light does that now

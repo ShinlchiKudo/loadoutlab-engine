@@ -10,8 +10,11 @@ var object_sampler: sampler;
 
 // What comes with every draw call, as immediates (see `ObjectData` in renderer.rs).
 struct ObjectData {
-    // Moves the corner from the middle of the table to the object's place.
-    transform: mat4x4<f32>,
+    // Moves the corner from the middle of the table to the object's place. The matrix comes as
+    // three rows (see `rows` in renderer.rs), so it stands behind the corner: corner * transform.
+    transform: mat3x4<f32>,
+    // The same in the last frame.
+    before: mat3x4<f32>,
     // How the lamp mirrors in the object, see `lit`.
     shine: vec4<f32>,
 };
@@ -40,6 +43,8 @@ struct VertexOutput {
     // Where this is at the table, and the direction the surface looks in there.
     @location(2) place: vec3<f32>,
     @location(3) normal: vec3<f32>,
+    // Where this was in the last frame.
+    @location(4) before: vec3<f32>,
 };
 
 // Runs once per corner.
@@ -48,10 +53,11 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     var out: VertexOutput;
     // The transform puts the corner at the object's place, then the camera's matrix puts it on
     // the screen. w = 1 marks a point. w = 0 marks a direction: it only turns with the object.
-    let place = object.transform * vec4<f32>(in.position, 1.0);
-    out.position = frame.view_projection * place;
-    out.place = place.xyz;
-    out.normal = (object.transform * vec4<f32>(in.normal, 0.0)).xyz;
+    let corner = vec4<f32>(in.position, 1.0);
+    out.place = corner * object.transform;
+    out.position = frame.view_projection * vec4<f32>(out.place, 1.0);
+    out.before = corner * object.before;
+    out.normal = vec4<f32>(in.normal, 0.0) * object.transform;
     out.uv = in.uv;
     out.color = in.color;
     return out;
@@ -84,6 +90,31 @@ fn fs_smooth(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     let base = texel.rgb * in.color;
     return vec4<f32>(lit(base, in.place, in.normal, object.shine), covers);
+}
+
+// What a frame of TAA needs from every pixel.
+struct Moving {
+    @location(0) color: vec4<f32>,
+    // How far it moved since the last frame, to the right and down. 1 is the whole picture.
+    @location(1) motion: vec2<f32>,
+};
+
+// The same as `fs_main` for TAA (see taa.rs).
+@fragment
+fn fs_moving(in: VertexOutput) -> Moving {
+    // The mix of many frames shows finer details than a single one, so the image can be sharper.
+    let texel = textureSampleBias(object_texture, object_sampler, in.uv, -0.8);
+    if texel.a < 0.5 {
+        discard;
+    }
+    let base = texel.rgb * in.color;
+    let now = frame.steady * vec4<f32>(in.place, 1.0);
+    let old = frame.before * vec4<f32>(in.before, 1.0);
+    var out: Moving;
+    out.color = vec4<f32>(lit(base, in.place, in.normal, object.shine), 1.0);
+    // On the screen y points up, in the picture down.
+    out.motion = (now.xy / now.w - old.xy / old.w) * vec2<f32>(0.5, -0.5);
+    return out;
 }
 
 // Keep fractional glyph coverage so the chip shows through along the edges.
