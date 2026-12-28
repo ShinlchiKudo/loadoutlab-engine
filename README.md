@@ -28,6 +28,8 @@ Works today:
 - 3D drawing with one fixed camera, depth and textures (PNG)
 - Rounded discs with a recessed face and a closed base
 - Transparent artwork and text on 3D surfaces using the loaded font
+- Light: one lamp over the table, soft shadows, and surfaces that shine like gold or stay matte like cloth
+- Edge smoothing (MSAA 2×, 4× or 8×, as far as the graphics card can do it), which a game can change while it runs
 - Screen picking on horizontal planes so each game can test its own shapes
 - A window with a chosen size, or fullscreen with a chosen resolution, which a game can change while it runs
 - VSync on or off, and a limit for the frame rate
@@ -40,7 +42,7 @@ Works today:
 
 Still to come:
 
-- Light, and models loaded from files (glTF)
+- Models loaded from files (glTF)
 
 Later: animated characters, sound and music, controller support and Steam features.
 
@@ -68,6 +70,15 @@ Unless you explicitly state otherwise, any contribution intentionally submitted 
 
 ### Unreleased
 
+- `Engine::set_smoothing` smooths the edges of everything at the table (`Smoothing`: off, or MSAA with 2, 4 or 8 samples per pixel), and `Engine::smoothings` tells which kinds the graphics card can do. It is off until a game turns it on
+- `Light::shadow` lets things throw soft shadows (`Shadow`). `Shadow::NONE`, the default, draws none
+- `Engine::set_light` sets one lamp and the light of the room (`Light`), and `Engine::set_shine` says how the lamp mirrors in a texture (`Shine`). Without them images look as they are. The sides of `cuboid` and `rounded_disc` are no longer painted darker; the light does that now
+- `Engine::pictures` holds images on the screen, drawn over the plates and under the labels (`Picture`)
+- `Plate::shades` gives a plate a gradient in its upper and one in its lower half. Existing `Plate` literals need `shades: None`
+- A game can load several fonts: `Engine::load_font` returns a `FontId` and adds the font instead of replacing the first one, and `Label::font` chooses it. Existing `Label` literals need `font: FontId::default()`
+- `Engine::window_corners` tells where the real corners of the window are, in the units of the labels
+- `Engine::mesh` builds a shape from a game's own corners (`Vertex`) and triangles
+- `Engine::load_tiles` loads an image that repeats beyond its edges, like cloth or wood
 - `Engine::set_vsync` switches VSync on and off, and `Engine::set_frame_rate` limits the frames per second. VSync is on until a game says otherwise; before, it depended on the graphics driver
 - `Game::window` is new: it says how the window opens (`WindowMode`, a size, or fullscreen with a resolution for the 3D picture; texts always stay sharp). It has a default, a window of 1280 × 720, so other games don't change. `Engine::set_window` changes the window later, and `Engine::screen` tells how big the screen is, in pixels and in points
 - `SettingsFile` reads and writes a small TOML file, and `system_language` tells the language of the player's computer

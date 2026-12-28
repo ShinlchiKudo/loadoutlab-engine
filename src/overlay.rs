@@ -1,23 +1,27 @@
-//! The overlay: draws the plates and labels flat over the finished 3D picture.
+//! The overlay: draws the plates, pictures and labels flat over the finished 3D picture.
 //!
-//! Every plate and every letter is a rectangle of two triangles. They are built again for
+//! Every plate, picture and letter is a rectangle of two triangles. They are built again for
 //! every frame, so a label can change at any time.
+
+use std::io;
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec2;
 
-use crate::font::Font;
+use crate::font::{FontId, Fonts};
 use crate::label::{Anchor, Label};
+use crate::picture::Picture;
 use crate::plate::{self, Plate};
+use crate::texture::Texture;
 
 /// The size of the screen labels are planned for (see label.rs).
 const PLANNED_SIZE: Vec2 = Vec2::new(1920.0, 1080.0);
 
-/// The space between the text and the edge of its plate, as a part of the letter size.
-const PADDING: Vec2 = Vec2::new(0.55, 0.22);
-
 /// How round the corners of a plate are, as a part of the letter size.
 const CORNER: f32 = 0.45;
+
+/// Tells the shader that a rectangle shows a picture (see `OverlayVertex::plate`).
+const PICTURE: [f32; 3] = [0.0, 0.0, -1.0];
 
 /// How the planned 1920 x 1080 units fit into the window: as big as possible, in the middle.
 #[derive(Debug, Clone, Copy)]
@@ -52,25 +56,31 @@ impl Area {
         (pixels - self.offset) / self.scale
     }
 
+    /// The top left and the bottom right corner of the window, in units.
+    pub fn corners(self) -> (Vec2, Vec2) {
+        (self.to_units(Vec2::ZERO), self.to_units(self.window))
+    }
+
     /// The size of the letters in whole pixels, so they come out sharp.
     fn letter_pixels(self, size: f32) -> u32 {
         (size * self.scale).round().max(1.0) as u32
     }
 }
 
-/// One corner of a plate or a letter.
+/// One corner of a plate, a picture or a letter.
 // repr(C) and Pod as in mesh.rs: the graphics card gets exactly these bytes.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct OverlayVertex {
     /// Where the corner is on the screen: -1 to 1, y up (clip space).
     position: [f32; 2],
-    /// Letter: the place in the atlas. Plate: how far the corner is from the middle, in pixels.
+    /// Letter: the place in the atlas. Picture: the place in the image. Plate: how far the
+    /// corner is from the middle, in pixels.
     uv: [f32; 2],
     /// Red, green, blue and how solid it is.
     color: [f32; 4],
     /// Plate: half its width, half its height and the radius of its corners, in pixels.
-    /// Letter: all 0, that is how the shader tells them apart.
+    /// Letter: all 0, and picture: `PICTURE`. That is how the shader tells them apart.
     plate: [f32; 3],
 }
 
@@ -89,20 +99,32 @@ impl OverlayVertex {
     }
 }
 
+/// What lies flat over the 3D picture in one frame, from the bottom to the top.
+pub struct Layers<'a> {
+    /// Drawn first.
+    pub plates: &'a [Plate],
+    /// Drawn over the plates.
+    pub pictures: &'a [Picture],
+    /// Drawn over everything else.
+    pub labels: &'a [Label],
+    /// All textures; the pictures name theirs.
+    pub textures: &'a [Texture],
+}
+
 /// Everything needed to draw the labels.
 pub struct Overlay {
-    /// The font; without one no label is drawn.
-    font: Option<Font>,
-    /// The recipe for drawing plates and letters.
+    /// The fonts; without one nothing is drawn.
+    fonts: Option<Fonts>,
+    /// The recipe for drawing plates, pictures and letters.
     pipeline: wgpu::RenderPipeline,
     /// The corners of this frame's rectangles; replaced by a bigger buffer when they don't fit.
     vertex_buffer: wgpu::Buffer,
 }
 
 impl Overlay {
-    /// Borrows the loaded font without changing the label atlas.
-    pub(crate) fn font(&self) -> Option<&Font> {
-        self.font.as_ref()
+    /// Borrows the loaded fonts without changing the label atlas.
+    pub(crate) fn fonts(&self) -> Option<&Fonts> {
+        self.fonts.as_ref()
     }
 
     /// Prepares the pipeline; the labels appear once there is a font.
@@ -112,49 +134,65 @@ impl Overlay {
         atlas_layout: &wgpu::BindGroupLayout,
     ) -> Self {
         Self {
-            font: None,
+            fonts: None,
             pipeline: create_pipeline(device, format, atlas_layout),
             // Room for 1000 rectangles; that is plenty for a screen full of text.
             vertex_buffer: create_vertex_buffer(device, 6 * 1000),
         }
     }
 
-    /// Sets the font of all labels.
-    pub fn set_font(&mut self, font: Font) {
-        self.font = Some(font);
+    /// Keeps the font of these bytes for labels. `create` makes the list of fonts for the
+    /// first one.
+    pub fn add_font(
+        &mut self,
+        bytes: &[u8],
+        create: impl FnOnce(&[u8]) -> io::Result<Fonts>,
+    ) -> io::Result<FontId> {
+        match &mut self.fonts {
+            Some(fonts) => fonts.add(bytes),
+            None => {
+                self.fonts = Some(create(bytes)?);
+                Ok(FontId::default())
+            }
+        }
     }
 
     /// Where a label lies with its plate: its top left corner and its size, in units.
     /// `None` before a font is loaded.
     pub fn label_bounds(&self, label: &Label, area: Area) -> Option<(Vec2, Vec2)> {
-        let font = self.font.as_ref()?;
-        let size = label_size(font, label, area.letter_pixels(label.size));
+        let fonts = self.fonts.as_ref()?;
+        let size = label_size(fonts, label, area.letter_pixels(label.size));
         let corner = top_left(label, size, area);
         Some((area.to_units(corner), size / area.scale))
     }
 
-    /// Draws the plates and then the labels over what is already in `view`.
+    /// Draws the plates, then the pictures and then the labels over what is already in `view`.
     pub fn draw(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
-        (plates, labels): (&[Plate], &[Label]),
+        layers: Layers,
         area: Area,
     ) {
-        let Some(font) = &mut self.font else {
+        let Some(fonts) = &mut self.fonts else {
             return;
         };
-        let letters = build(font, queue, labels, area).unwrap_or_else(|| {
+        let letters = build(fonts, queue, layers.labels, area).unwrap_or_else(|| {
             // The atlas was full: empty it and draw this frame's letters into it again.
-            font.clear();
-            build(font, queue, labels, area).unwrap_or_default()
+            fonts.clear();
+            build(fonts, queue, layers.labels, area).unwrap_or_default()
         });
-        let mut vertices = Vec::with_capacity(6 * plates.len() + letters.len());
-        for plate in plates {
+        let mut vertices = Vec::new();
+        for plate in layers.plates {
             push_plate(&mut vertices, area, plate);
         }
+        let first_picture = vertices.len() as u32;
+        for picture in layers.pictures {
+            push_picture(&mut vertices, area, picture);
+        }
+        let first_letter = vertices.len() as u32;
         vertices.extend(letters);
         if vertices.is_empty() {
             return;
@@ -180,20 +218,28 @@ impl Overlay {
             ..Default::default()
         });
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, font.bind_group(), &[]);
         pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-        pass.draw(0..vertices.len() as u32, 0..1);
+        pass.set_bind_group(0, fonts.bind_group(), &[]);
+        pass.draw(0..first_picture, 0..1);
+        // Every picture has an image of its own: two triangles each.
+        for (picture, first) in layers.pictures.iter().zip((first_picture..).step_by(6)) {
+            let texture = &layers.textures[picture.texture.0];
+            pass.set_bind_group(0, texture.bind_group(), &[]);
+            pass.draw(first..first + 6, 0..1);
+        }
+        pass.set_bind_group(0, fonts.bind_group(), &[]);
+        pass.draw(first_letter..vertices.len() as u32, 0..1);
     }
 }
 
 /// The size of a label with its plate, in pixels.
-fn label_size(font: &Font, label: &Label, pixels: u32) -> Vec2 {
+fn label_size(fonts: &Fonts, label: &Label, pixels: u32) -> Vec2 {
     let mut text = Vec2::ZERO;
     for line in label.text.split('\n') {
-        text.x = text.x.max(font.line_width(line, pixels));
-        text.y += font.line_height(pixels);
+        text.x = text.x.max(fonts.line_width(label.font, line, pixels));
+        text.y += fonts.line_height(label.font, pixels);
     }
-    (text + 2.0 * PADDING * pixels as f32).round()
+    (text + 2.0 * Label::PADDING * pixels as f32).round()
 }
 
 /// A label's top left corner in pixels, for its size in pixels: the anchor decides how far
@@ -208,7 +254,22 @@ fn top_left(label: &Label, size: Vec2, area: Area) -> Vec2 {
     (area.to_pixels(label.position) - size * Vec2::new(shift, 0.5)).round()
 }
 
-/// Adds the rectangle of one plate.
+/// Adds the rectangle of one picture.
+fn push_picture(vertices: &mut Vec<OverlayVertex>, area: Area, picture: &Picture) {
+    let size = (picture.size * area.scale).round().max(Vec2::ONE);
+    let corner = (area.to_pixels(picture.center) - size / 2.0).round();
+    push_rectangle(
+        vertices,
+        area,
+        corner,
+        size,
+        (Vec2::ZERO, Vec2::ONE),
+        [picture.color; 2],
+        PICTURE,
+    );
+}
+
+/// Adds the rectangle of one plate, or its upper and its lower half when it has shades.
 fn push_plate(vertices: &mut Vec<OverlayVertex>, area: Area, plate: &Plate) {
     // Whole pixels, so the edges stay sharp.
     let size = (plate.size * area.scale).round().max(Vec2::ONE);
@@ -216,21 +277,34 @@ fn push_plate(vertices: &mut Vec<OverlayVertex>, area: Area, plate: &Plate) {
     let half = size / 2.0;
     let radius = (plate::CORNER * area.scale).min(half.min_element());
     let shape = [half.x, half.y, radius];
-    push_rectangle(
-        vertices,
-        area,
-        corner,
-        size,
-        (-half, half),
-        plate.color,
-        shape,
-    );
+    let mut slice = |from: f32, to: f32, colors| {
+        push_rectangle(
+            vertices,
+            area,
+            corner + Vec2::new(0.0, from),
+            Vec2::new(size.x, to - from),
+            (
+                Vec2::new(-half.x, from - half.y),
+                Vec2::new(half.x, to - half.y),
+            ),
+            colors,
+            shape,
+        );
+    };
+    match plate.shades {
+        None => slice(0.0, size.y, [plate.color; 2]),
+        Some([top, above, below, bottom]) => {
+            let middle = half.y.round();
+            slice(0.0, middle, [top, above]);
+            slice(middle, size.y, [below, bottom]);
+        }
+    }
 }
 
 /// Builds the rectangles of all labels: first a label's plate, then its letters, so the text
 /// lies on the plate. `None` when the atlas has no room for another letter.
 fn build(
-    font: &mut Font,
+    fonts: &mut Fonts,
     queue: &wgpu::Queue,
     labels: &[Label],
     area: Area,
@@ -238,7 +312,8 @@ fn build(
     let mut vertices = Vec::new();
     for label in labels {
         let pixels = area.letter_pixels(label.size);
-        let size = label_size(font, label, pixels);
+        let font = label.font;
+        let size = label_size(fonts, label, pixels);
         let corner = top_left(label, size, area);
 
         if label.plate[3] > 0.0 {
@@ -251,17 +326,18 @@ fn build(
                 corner,
                 size,
                 (-half, half),
-                label.plate,
+                [label.plate; 2],
                 plate,
             );
         }
 
-        let mut baseline = corner.y + (PADDING.y * pixels as f32).round() + font.baseline(pixels);
+        let mut baseline =
+            corner.y + (Label::PADDING.y * pixels as f32).round() + fonts.baseline(font, pixels);
         for line in label.text.split('\n') {
             // Every line is centered on the plate.
-            let mut pen = corner.x + (size.x - font.line_width(line, pixels)) / 2.0;
+            let mut pen = corner.x + (size.x - fonts.line_width(font, line, pixels)) / 2.0;
             for c in line.chars() {
-                let glyph = font.glyph(queue, c, pixels)?;
+                let glyph = fonts.glyph(queue, font, c, pixels)?;
                 if glyph.size.x > 0.0 {
                     // Whole pixels, so the letters stay sharp.
                     let place = (Vec2::new(pen, baseline) + glyph.offset).round();
@@ -272,27 +348,27 @@ fn build(
                         place,
                         glyph.size,
                         uv,
-                        label.color,
+                        [label.color; 2],
                         [0.0; 3],
                     );
                 }
                 pen += glyph.advance;
             }
-            baseline += font.line_height(pixels);
+            baseline += fonts.line_height(font, pixels);
         }
     }
     Some(vertices)
 }
 
 /// Adds one rectangle as two triangles. `corner` (top left) and `size` are pixels, `uv` goes
-/// from the top left to the bottom right corner.
+/// from the top left to the bottom right corner, `colors` from the upper to the lower edge.
 fn push_rectangle(
     vertices: &mut Vec<OverlayVertex>,
     area: Area,
     corner: Vec2,
     size: Vec2,
     uv: (Vec2, Vec2),
-    color: [f32; 4],
+    colors: [[f32; 4]; 2],
     plate: [f32; 3],
 ) {
     // `at` says which corner: (0, 0) is the top left one, (1, 1) the bottom right one.
@@ -305,7 +381,7 @@ fn push_rectangle(
                 1.0 - pixel.y / area.window.y * 2.0,
             ],
             uv: (uv.0 + (uv.1 - uv.0) * at).to_array(),
-            color,
+            color: colors[at.y as usize],
             plate,
         }
     };
@@ -368,4 +444,49 @@ fn create_pipeline(
         multiview_mask: None,
         cache: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_corners_are_those_of_the_window_in_any_shape() {
+        for (window, top_left, bottom_right) in [
+            ((1920, 1080), (0.0, 0.0), (1920.0, 1080.0)),
+            ((2560, 1440), (0.0, 0.0), (1920.0, 1080.0)),
+            // Wider than the plan: more room at both sides.
+            ((2880, 1080), (-480.0, 0.0), (2400.0, 1080.0)),
+            // Higher than the plan: more room above and below.
+            ((960, 720), (0.0, -180.0), (1920.0, 1260.0)),
+        ] {
+            let corners = Area::new(window.0, window.1).corners();
+            assert_eq!(corners, (top_left.into(), bottom_right.into()));
+        }
+    }
+
+    #[test]
+    fn a_plate_with_shades_has_two_halves_that_meet_in_the_middle() {
+        let shades = [0.1, 0.2, 0.3, 0.4].map(|red| [red, 0.0, 0.0, 1.0]);
+        let mut plate = Plate {
+            center: Vec2::new(100.0, 100.0),
+            size: Vec2::new(60.0, 41.0),
+            color: [1.0; 4],
+            shades: None,
+        };
+        let area = Area::new(1920, 1080);
+        let mut flat = Vec::new();
+        push_plate(&mut flat, area, &plate);
+        plate.shades = Some(shades);
+        let mut shaded = Vec::new();
+        push_plate(&mut shaded, area, &plate);
+        assert_eq!((flat.len(), shaded.len()), (6, 12));
+        let height = |v: &OverlayVertex| v.uv[1];
+        // The first triangle of a half is top left, bottom left, bottom right.
+        assert_eq!(height(&shaded[0]), height(&flat[0]));
+        assert_eq!(height(&shaded[1]), height(&shaded[6]));
+        assert_eq!(height(&shaded[7]), height(&flat[1]));
+        let reds = [0, 1, 6, 7].map(|index| shaded[index].color[0]);
+        assert_eq!(reds, [0.1, 0.2, 0.3, 0.4]);
+    }
 }

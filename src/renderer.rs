@@ -10,20 +10,49 @@ use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
 
 use crate::camera::Camera;
-use crate::font::Font;
+use crate::font::{FontId, Fonts};
 use crate::label::Label;
-use crate::mesh::{Mesh, Vertex};
+use crate::light::{Frame, Light};
+use crate::mesh::Mesh;
 use crate::object::Object;
-use crate::overlay::{Area, Overlay};
+use crate::overlay::{Area, Layers, Overlay};
+use crate::picture::Picture;
 use crate::plate::Plate;
 use crate::scene::{self, Scene};
+use crate::shadow::ShadowMap;
+use crate::smoothing::{self, Smoothing};
 use crate::texture::{self, Texture};
 
 /// The pixel format of the depth buffer: one 32-bit float per pixel.
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
-/// Bytes of immediates per draw call: the object's transform, one 4 × 4 matrix.
-const IMMEDIATE_SIZE: u32 = std::mem::size_of::<Mat4>() as u32;
+/// Bytes of immediates per draw call: one `ObjectData`.
+const IMMEDIATE_SIZE: u32 = std::mem::size_of::<ObjectData>() as u32;
+
+/// The shader fot everything at the table. include_str! puts the files into the programm wehn it is
+/// compiled. mesh.wgsl comes firs, so its line numbers in error messages are right.
+pub(crate) const SHADER: &str = concat! (
+    include_str!("shaders/mesh.wgsl"),
+    include_str!("shaders/light.wgsl"),
+    include_str!("shaders/shadow.wgsl"),
+);
+
+/// What the shader gets with every object, in the same order as `ObjectData` in mesh.wgsl.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct ObjectData {
+    transform: Mat4,    // Moves the shape to its place at the table.
+    shine: [f32; 4],    // How the lamp mirrors in it.
+}
+
+impl ObjectData {
+    fn new(object: &Object, texture: &Texture) -> Self {
+        Self {
+            transform: object.transform,
+            shine: texture.shine.pack(),
+        }
+    }
+}
 
 /// Everything needed to draw into the window.
 pub struct Renderer {
@@ -39,9 +68,16 @@ pub struct Renderer {
     /// Size and pixel format of the surface; changed when the window is resized.
     config: wgpu::SurfaceConfiguration,
 
-    /// The depth buffer: for every pixel of the 3D picture, how far away the nearest thing
+    /// The depth buffer: for every sample of the 3D picture, how far away the nearest thing
     /// drawn so far is.
     depth_view: wgpu::TextureView,
+
+    /// The kinds of edge smoothing this graphics card can do, and the one that is used.
+    smoothings: Vec<Smoothing>,
+    smoothing: Smoothing,
+
+    /// The colors of all samples; `None` when every pixel has only one.
+    samples: Option<wgpu::TextureView>,
 
     /// The resolution the player chose for the 3D picture; `None` is the one of the window.
     resolution: Option<(u32, u32)>,
@@ -55,17 +91,31 @@ pub struct Renderer {
     /// Where the game is seen from.
     camera: Camera,
 
-    /// The camera's matrix on the graphics card; the shader reads it.
+    /// The light over the table.
+    light: Light,
+
+    /// The table as the lamp sees it, for the shadows.
+    shadows: ShadowMap,
+
+    /// The camera and the light on the graphics card; the shader reads them (`Frame`).
     camera_buffer: wgpu::Buffer,
 
-    /// Hands the camera buffer to the shader (`@group(0) @binding(0)` in mesh.wgsl).
+    /// Hands the camera buffer to the shader (`@group(0) @binding(0)` in light.wgsl).
     camera_bind_group: wgpu::BindGroup,
 
     /// The socket every texture is plugged into (`@group(1)` in mesh.wgsl).
     texture_layout: wgpu::BindGroupLayout,
 
-    /// How the shader reads textures; shared by all of them.
+    /// How the shader reads textures; shared by all that don't repeat.
     sampler: wgpu::Sampler,
+
+    /// The same for textures that repeat beyond their edges.
+    tile_sampler: wgpu::Sampler,
+
+    /// The shader for everything at the table and the data it reads. Another edge smoothing
+    /// needs new recipes made of them.
+    shader: wgpu::ShaderModule,
+    mesh_layout: wgpu::PipelineLayout,
 
     /// The recipe for drawing meshes: which shader, which corner layout, which output format.
     pipeline: wgpu::RenderPipeline,
@@ -91,9 +141,11 @@ impl Renderer {
             ..Default::default()
         }))
         .expect("no graphics card found");
-        // Immediates must be switched on: room for one transform per draw call.
+        // Immediates must be switched on: room for one `ObjectData` per draw call. The other
+        // feature allows more kinds of edge smoothing; a card without it still works.
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            required_features: wgpu::Features::IMMEDIATES,
+            required_features: wgpu::Features::IMMEDIATES
+                | (adapter.features() & smoothing::CARD_FORMATS),
             required_limits: wgpu::Limits {
                 max_immediate_size: IMMEDIATE_SIZE,
                 ..Default::default()
@@ -107,14 +159,31 @@ impl Renderer {
         // The default config takes whatever the driver names first, and that isn't always VSync.
         config.present_mode = present_mode(true);
         surface.configure(&device, &config);
-        let depth_view = create_depth_view(&device, config.width, config.height);
+        let smoothings = smoothing::possible(&adapter, &device, [config.format, DEPTH_FORMAT]);
+        let smoothing = Smoothing::Off;
+        let window = (config.width, config.height);
+        let depth_view = smoothing::create_target(&device, "depth", window, 1, DEPTH_FORMAT);
         let camera = Camera::new(config.width, config.height);
         let (camera_buffer, camera_layout, camera_bind_group) =
-            create_camera_binding(&device, &camera);
+            create_camera_binding(&device, &Frame::new(&camera, &Light::default()));
         let texture_layout = texture::create_layout(&device);
-        let sampler = texture::create_sampler(&device);
+        let sampler = texture::create_sampler(&device, wgpu::AddressMode::ClampToEdge);
+        let tile_sampler = texture::create_sampler(&device, wgpu::AddressMode::Repeat);
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("mesh.wgsl, light.wgsl and shadow.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+        });
+        let shadows = ShadowMap::new(
+            &device,
+            &shader,
+            &camera_layout,
+            &texture_layout,
+            IMMEDIATE_SIZE,
+        );
+        let layouts = [&camera_layout, &texture_layout, shadows.layout()];
+        let mesh_layout = create_mesh_layout(&device, layouts);
         let (pipeline, text_pipeline) =
-            create_mesh_pipelines(&device, config.format, &camera_layout, &texture_layout);
+            create_mesh_pipelines(&device, config.format, &shader, &mesh_layout, smoothing);
         let overlay = Overlay::new(&device, config.format, &texture_layout);
         let stretch = scene::create_pipeline(&device, config.format, &texture_layout);
         Self {
@@ -123,14 +192,22 @@ impl Renderer {
             queue,
             config,
             depth_view,
+            smoothings,
+            smoothing,
+            samples: None,
             resolution: None,
             scene: None,
             stretch,
             camera,
+            light: Light::default(),
+            shadows,
             camera_buffer,
             camera_bind_group,
             texture_layout,
             sampler,
+            tile_sampler,
+            shader,
+            mesh_layout,
             pipeline,
             text_pipeline,
             overlay,
@@ -144,26 +221,35 @@ impl Renderer {
 
     /// Copies an image to the graphics card as a texture.
     pub fn create_texture(&self, label: &str, image: RgbaImage) -> Texture {
+        self.texture(&self.sampler, label, image)
+    }
+
+    /// The same for an image that repeats beyond its edges.
+    pub fn create_tiles(&self, label: &str, image: RgbaImage) -> Texture {
+        self.texture(&self.tile_sampler, label, image)
+    }
+
+    fn texture(&self, sampler: &wgpu::Sampler, label: &str, image: RgbaImage) -> Texture {
         Texture::new(
             &self.device,
             &self.queue,
             &self.texture_layout,
-            &self.sampler,
+            sampler,
             label,
             image,
         )
     }
 
-    /// Use the same font for labels and text on 3D surfaces.
+    /// Text on 3D surfaces uses the first font of the labels.
     pub(crate) fn text_image(&self, text: &str, color: [u8; 3]) -> Option<RgbaImage> {
-        self.overlay.font()?.text_image(text, color)
+        self.overlay.fonts()?.text_image(text, color)
     }
 
-    /// Takes the font for all labels from the bytes of a font file.
-    pub fn set_font(&mut self, bytes: &[u8]) -> io::Result<()> {
-        let font = Font::new(&self.device, &self.texture_layout, &self.sampler, bytes)?;
-        self.overlay.set_font(font);
-        Ok(())
+    /// Takes a font for labels from the bytes of a font file.
+    pub fn add_font(&mut self, bytes: &[u8]) -> io::Result<FontId> {
+        self.overlay.add_font(bytes, |bytes| {
+            Fonts::new(&self.device, &self.texture_layout, &self.sampler, bytes)
+        })
     }
 
     /// Converts label units back to camera coordinates before intersecting the plane.
@@ -197,6 +283,11 @@ impl Renderer {
         self.area().to_units(pixels)
     }
 
+    /// The top left and the bottom right corner of the window, in the units of the labels.
+    pub fn corners(&self) -> (Vec2, Vec2) {
+        self.area().corners()
+    }
+
     /// How the 1920 x 1080 units of the labels fit into the window.
     fn area(&self) -> Area {
         Area::new(self.config.width, self.config.height)
@@ -205,6 +296,12 @@ impl Renderer {
     /// Moves the camera and hands its new matrix to the shader.
     pub fn set_camera(&mut self, eye: Vec3, target: Vec3) {
         self.camera.look(eye, target);
+        self.write_camera();
+    }
+
+    /// Changes the light an hands it to the shader.
+    pub fn set_light(&mut self, light: Light) {
+        self.light = light;
         self.write_camera();
     }
 
@@ -240,13 +337,39 @@ impl Renderer {
         }
     }
 
+    /// The kinds of edge smoothing this graphics card can do.
+    pub fn smoothings(&self) -> &[Smoothing] {
+        &self.smoothings
+    }
+
+    /// Changes the edge smoothing. The recipes for drawing are made for a fixed number of
+    /// samples, so they have to be made again.
+    pub fn set_smoothing(&mut self, smoothing: Smoothing) {
+        let smoothing = smoothing.among(&self.smoothings);
+        if self.smoothing != smoothing {
+            self.smoothing = smoothing;
+            (self.pipeline, self.text_pipeline) = create_mesh_pipelines(
+                &self.device,
+                self.config.format,
+                &self.shader,
+                &self.mesh_layout,
+                smoothing,
+            );
+            self.fit_scene();
+        }
+    }
+
     /// Prepares the 3D picture for the size of the window and the chosen resolution. When both
     /// are the same, the objects are drawn right into the window.
     fn fit_scene(&mut self) {
         let window = (self.config.width, self.config.height);
         let size = scene::size(window, self.resolution);
-        // The depth buffer must be exactly as big as the picture.
-        self.depth_view = create_depth_view(&self.device, size.0, size.1);
+        // The depth buffer must be exactly as big as the picture and have as many samples.
+        let samples = self.smoothing.samples();
+        let target =
+            |label, format| smoothing::create_target(&self.device, label, size, samples, format);
+        self.depth_view = target("depth", DEPTH_FORMAT);
+        self.samples = (samples > 1).then(|| target("samples", self.config.format));
         self.scene = (size != window).then(|| {
             Scene::new(
                 &self.device,
@@ -258,24 +381,21 @@ impl Renderer {
         });
     }
 
-    /// Writes the camera's current matrix into its buffer, where the shader reads it.
+    /// Writes the camera and the light into their buffer, where the shader reads them.
     fn write_camera(&self) {
-        self.queue.write_buffer(
-            &self.camera_buffer,
-            0,
-            bytemuck::bytes_of(&self.camera.view_projection()),
-        );
+        let frame = Frame::new(&self.camera, &self.light);
+        self.queue
+            .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&frame));
     }
 
     /// Draws one frame: fills the window with the room's color, draws every object and then
-    /// the plates and the labels over it.
+    /// the plates, the pictures and the labels over it.
     pub fn render(
         &mut self,
         meshes: &[Mesh],
         textures: &[Texture],
         objects: &[Object],
-        plates: &[Plate],
-        labels: &[Label],
+        (plates, pictures, labels): (&[Plate], &[Picture], &[Label]),
     ) {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
@@ -294,8 +414,34 @@ impl Renderer {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        // Plugs in the texture of an object and draws it.
+        let draw = |pass: &mut wgpu::RenderPass<'_>, object: &Object| {
+            let texture = &textures[object.texture.0];
+            pass.set_bind_group(1, texture.bind_group(), &[]);
+            let data = ObjectData::new(object, texture);
+            pass.set_immediates(0, bytemuck::bytes_of(&data));
+            meshes[object.mesh.0].draw(pass);
+        };
+        // First the lamp looks at the table. Letters and prints are too flat for a shadow.
+        if self.light.shadow.strength > 0.0 {
+            let mut pass = self.shadows.begin(&mut encoder);
+            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            for object in objects {
+                if !textures[object.texture.0].blend {
+                    draw(&mut pass, object);
+                }
+            }
+            drop(pass);
+            self.shadows.finish(&mut encoder);
+        }
         // The objects go right into the window, or first into a picture of their own.
-        let target = self.scene.as_ref().map_or(&view, Scene::view);
+        let picture = self.scene.as_ref().map_or(&view, Scene::view);
+        // With several samples per pixel they are drawn into those. At the end of the pass the
+        // graphics card mixes the samples of every pixel into the picture.
+        let (target, resolve_target, store) = match &self.samples {
+            Some(samples) => (samples, Some(picture), wgpu::StoreOp::Discard),
+            None => (picture, None, wgpu::StoreOp::Store),
+        };
         // The render pass lives in its own block, so it ends before encoder.finish().
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -303,7 +449,7 @@ impl Renderer {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: target,
                     depth_slice: None,
-                    resolve_target: None,
+                    resolve_target,
                     ops: wgpu::Operations {
                         // The room behind the table: a dark brown.
                         load: wgpu::LoadOp::Clear(wgpu::Color {
@@ -312,7 +458,7 @@ impl Renderer {
                             b: 0.015,
                             a: 1.0,
                         }),
-                        store: wgpu::StoreOp::Store,
+                        store,
                     },
                 })],
                 // Every frame the depth buffer starts at 1.0, the farthest possible.
@@ -328,31 +474,33 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            pass.set_bind_group(2, self.shadows.bind_group(), &[]);
             // Blend letters only after the surface behind them has written its depth.
             for (blend, pipeline) in [(false, &self.pipeline), (true, &self.text_pipeline)] {
                 pass.set_pipeline(pipeline);
                 for object in objects {
-                    let texture = &textures[object.texture.0];
-                    if texture.blend != blend {
-                        continue;
+                    if textures[object.texture.0].blend == blend {
+                        draw(&mut pass, object);
                     }
-                    pass.set_bind_group(1, texture.bind_group(), &[]);
-                    pass.set_immediates(0, bytemuck::bytes_of(&object.transform));
-                    meshes[object.mesh.0].draw(&mut pass);
                 }
             }
         }
         if let Some(scene) = &self.scene {
             scene.stretch(&mut encoder, &self.stretch, &view);
         }
-        // Plates and labels come last, in a render pass of their own without a depth buffer.
+        // Plates, pictures and labels come last, in a render pass of their own without a depth buffer.
         let area = self.area();
         self.overlay.draw(
             &self.device,
             &self.queue,
             &mut encoder,
             &view,
-            (plates, labels),
+            Layers {
+                plates,
+                pictures,
+                labels,
+                textures,
+            },
             area,
         );
         self.queue.submit([encoder.finish()]);
@@ -370,32 +518,38 @@ fn present_mode(vsync: bool) -> wgpu::PresentMode {
     }
 }
 
+/// Lists the data the shader reads: bind group 0 is the camera with the light, bind group 1 the
+/// object's texture, bind group 2 the shadow maps, and the immediates hold an `ObjectData`.
+fn create_mesh_layout(
+    device: &wgpu::Device,
+    layouts: [&wgpu::BindGroupLayout; 3],
+) -> wgpu::PipelineLayout {
+    device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("mesh layout"),
+        bind_group_layouts: &layouts.map(Some),
+        immediate_size: IMMEDIATE_SIZE,
+    })
+}
+
 /// Solid surfaces and text share the same vertex format and camera.
 fn create_mesh_pipelines(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
-    camera_layout: &wgpu::BindGroupLayout,
-    texture_layout: &wgpu::BindGroupLayout,
+    shader: &wgpu::ShaderModule,
+    layout: &wgpu::PipelineLayout,
+    smoothing: Smoothing,
 ) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
-    // include_wgsl! puts the shader file into the program when it is compiled.
-    let shader = device.create_shader_module(wgpu::include_wgsl!("shaders/mesh.wgsl"));
-    // The layout lists the data the shader reads: bind group 0 is the camera, bind group 1
-    // the object's texture, and the immediates hold the object's transform (see object.rs).
-    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("mesh layout"),
-        bind_group_layouts: &[Some(camera_layout), Some(texture_layout)],
-        immediate_size: IMMEDIATE_SIZE,
-    });
+    let samples = smoothing.samples();
     let build = |entry: &str, blend: wgpu::BlendState, write_depth: bool| {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(entry),
-            layout: Some(&layout),
-            // The vertex shader reads the corners from one vertex buffer of `Vertex`.
+            layout: Some(layout),
+            // The vertex shader reads the corners from the buffer of a `Mesh`.
             vertex: wgpu::VertexState {
-                module: &shader,
+                module: shader,
                 entry_point: Some("vs_main"),
                 compilation_options: Default::default(),
-                buffers: &[Some(Vertex::layout())], // new in wgpu 31
+                buffers: &[Some(Mesh::layout())], // new in wgpu 31
             },
             // Every 3 corners make one triangle. Triangles seen from behind are skipped
             // (back-face culling), so a card only shows the side that faces the camera.
@@ -411,46 +565,54 @@ fn create_mesh_pipelines(
                 stencil: wgpu::StencilState::default(),
                 bias: wgpu::DepthBiasState::default(),
             }),
-            // One sample per pixel, no smoothing of the edges.
-            multisample: wgpu::MultisampleState::default(),
+            // Several samples smooth the edges of shapes. An edge inside an image, like the
+            // round corner of a card, needs `fs_smooth`: its alpha says how many samples count.
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                alpha_to_coverage_enabled: entry == "fs_smooth",
+                ..Default::default()
+            },
             // The fragment shader colors the pixels and writes into the surface's format.
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
+                module: shader,
                 entry_point: Some(entry),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
                     blend: Some(blend),
-                    write_mask: wgpu::ColorWrites::ALL,
+                    // The picture itself is never see-through.
+                    write_mask: wgpu::ColorWrites::COLOR,
                 })],
             }),
             multiview_mask: None,
             cache: None,
         })
     };
+    let solid = if samples > 1 { "fs_smooth" } else { "fs_main" };
     (
-        build("fs_main", wgpu::BlendState::REPLACE, true),
+        build(solid, wgpu::BlendState::REPLACE, true),
         build("fs_text", wgpu::BlendState::ALPHA_BLENDING, false),
     )
 }
 
-/// Puts the camera's matrix on the graphics card and describes how the shader reads it.
+/// Puts the camera and the light on the graphics card and describes how the shader reads them.
 fn create_camera_binding(
     device: &wgpu::Device,
-    camera: &Camera,
+    frame: &Frame,
 ) -> (wgpu::Buffer, wgpu::BindGroupLayout, wgpu::BindGroup) {
-    // UNIFORM: the shader reads it; COPY_DST: it can be overwritten when the window changes.
+    // UNIFORM: the shader reads it; COPY_DST: it can be overwritten when something changes.
     let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("camera"),
-        contents: bytemuck::bytes_of(&camera.view_projection()),
+        contents: bytemuck::bytes_of(frame),
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
     });
-    // The layout is the socket: one uniform buffer at binding 0, read by the vertex shader.
+    // The layout is the socket: one uniform buffer at binding 0. The vertex shader reads the
+    // camera, the fragment shader the light.
     let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("camera layout"),
         entries: &[wgpu::BindGroupLayoutEntry {
             binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX,
+            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
                 has_dynamic_offset: false,
@@ -469,27 +631,4 @@ fn create_camera_binding(
         }],
     });
     (buffer, layout, bind_group)
-}
-
-/// Creates the depth buffer for a picture of the given size.
-fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("depth"),
-        // Exactly as big as the picture: one depth value per pixel.
-        size: wgpu::Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: DEPTH_FORMAT,
-        // Only the render pass uses it.
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    // The view keeps its texture alive, so the renderer only needs to keep the view.
-    texture.create_view(&wgpu::TextureViewDescriptor::default())
 }

@@ -15,6 +15,10 @@ pub struct Plate {
     pub size: Vec2,
     /// Red, green, blue and how solid it is (0 to 1).
     pub color: [f32; 4],
+    /// Four colors from top to bottom instead of `color`, for a plate that looks round or
+    /// shines: at the upper edge, right above the middle, right below it, at the lower edge.
+    /// In between they change softly.
+    pub shades: Option<[[f32; 4]; 4]>,
 }
 
 impl Plate {
@@ -34,6 +38,7 @@ mod tests {
             center: Vec2::new(100.0, 50.0),
             size: Vec2::new(40.0, 10.0),
             color: [1.0; 4],
+            shades: None,
         };
         for inside in [(100.0, 50.0), (80.0, 45.0), (120.0, 55.0)] {
             assert!(plate.contains(inside.into()));

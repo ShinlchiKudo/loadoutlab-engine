@@ -9,16 +9,20 @@ use image::{Rgba, RgbaImage};
 use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
 
+use crate::font::FontId;
 use crate::label::Label;
-use crate::mesh::{Mesh, MeshId};
+use crate::light::{Light, Shine};
+use crate::mesh::{Mesh, MeshId, Vertex};
 use crate::object::Object;
+use crate::picture::Picture;
 use crate::plate::Plate;
 use crate::renderer::Renderer;
+use crate::smoothing::Smoothing;
 use crate::texture::{Texture, TextureId};
 use crate::window::{Screen, WindowMode};
 
 /// What a game works with: it loads textures and a font, builds meshes, sets the camera and
-/// fills `objects`, `plates` and `labels`. The engine draws all of them in every frame.
+/// fills `objects`, `plates`, `pictures` and `labels`. The engine draws all of them in every frame.
 pub struct Engine {
     /// Talks to the graphics card.
     renderer: Renderer,
@@ -31,6 +35,8 @@ pub struct Engine {
     /// Colored rectangles on the screen, drawn over the table and under all labels, in this
     /// order (the last one on top).
     pub plates: Vec<Plate>,
+    /// Images on the screen, drawn over the plates and under all labels, in this order.
+    pub pictures: Vec<Picture>,
     /// All texts on the screen, drawn over the table in this order (the last one on top).
     /// They need a font, see `load_font`.
     pub labels: Vec<Label>,
@@ -60,6 +66,7 @@ impl Engine {
             textures: vec![white],
             objects: Vec::new(),
             plates: Vec::new(),
+            pictures: Vec::new(),
             labels: Vec::new(),
             mouse: None,
             mouse_held: false,
@@ -75,6 +82,16 @@ impl Engine {
         let path = path.as_ref();
         let image = image::open(path)?.to_rgba8();
         let texture = self.renderer.create_texture(&path.to_string_lossy(), image);
+        self.textures.push(texture);
+        Ok(TextureId(self.textures.len() - 1))
+    }
+
+    /// Loads an image file (PNG) that repeats beyond its edges, like cloth or wood: a corner at
+    /// (2.0, 0.0) lies two images further right. The image must fit together at its edges.
+    pub fn load_tiles(&mut self, path: impl AsRef<Path>) -> Result<TextureId, image::ImageError> {
+        let path = path.as_ref();
+        let image = image::open(path)?.to_rgba8();
+        let texture = self.renderer.create_tiles(&path.to_string_lossy(), image);
         self.textures.push(texture);
         Ok(TextureId(self.textures.len() - 1))
     }
@@ -97,16 +114,28 @@ impl Engine {
         Some((TextureId(self.textures.len() - 1), aspect))
     }
 
-    /// Loads the font (TTF or OTF) that all labels use. It must have one fixed weight:
-    /// of a variable font only the default weight would be used.
-    pub fn load_font(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
+    /// Loads a font (TTF or OTF) for labels. Labels use the first one unless they name another,
+    /// and `text_texture` always does. A font must have one fixed weight: of a variable font
+    /// only the default weight would be used.
+    pub fn load_font(&mut self, path: impl AsRef<Path>) -> io::Result<FontId> {
         let bytes = std::fs::read(path)?;
-        self.renderer.set_font(&bytes)
+        self.renderer.add_font(&bytes)
     }
 
     /// Plain white: an object with it shows just the color of its mesh.
     pub fn white(&self) -> TextureId {
         TextureId(0)
+    }
+
+    /// Builds a shape of the game's own from corners and triangles. Every three `indices` are
+    /// the corners of one triangle, counter-clockwise seen from the side that shows; from
+    /// behind it can't be seen. All places are in meters.
+    ///
+    /// # Panics
+    /// Panics if there is no triangle, or if one doesn't have three existing corners.
+    pub fn mesh(&mut self, label: &str, vertices: &[Vertex], indices: &[u16]) -> MeshId {
+        let mesh = Mesh::new(self.renderer.device(), label, vertices, indices);
+        self.add_mesh(mesh)
     }
 
     /// Builds a rounded disc resting on the table. Both dimensions are in meters.
@@ -142,6 +171,16 @@ impl Engine {
         self.renderer.set_camera(eye, target);
     }
 
+    /// Set the light over the table. Without it every image looks as it is.
+    pub fn set_light(&mut self, light: Light) {
+        self.renderer.set_light(light);
+    }
+
+    /// Says how the lamp mirrors in everything with this texture, for example in gold or wood.
+    pub fn set_shine(&mut self, texture: TextureId, shine: Shine) {
+        self.textures[texture.0].shine = shine;
+    }
+
     /// Where a point at the table appears on the screen, in the units of the labels
     /// (1920 x 1080, see label.rs). So a label can stand next to a card.
     pub fn screen_position(&self, point: Vec3) -> Vec2 {
@@ -174,6 +213,13 @@ impl Engine {
         self.renderer
             .label_bounds(label)
             .map_or(Vec2::ZERO, |(_, size)| size)
+    }
+
+    /// The top left and the bottom right corner of the window, in the units of the labels: from
+    /// (0, 0) to (1920, 1080) in a window of that shape, and farther out in any other. So
+    /// labels can stand at the edges of every window.
+    pub fn window_corners(&self) -> (Vec2, Vec2) {
+        self.renderer.corners()
     }
 
     /// Where the mouse is, in the units of the labels; `None` while it is outside the window.
@@ -223,6 +269,19 @@ impl Engine {
     /// are never more frames than the screen can show. It is on until a game turns it off.
     pub fn set_vsync(&mut self, on: bool) {
         self.renderer.set_vsync(on);
+    }
+
+    /// The kinds of edge smoothing this graphics card can do, from the weakest to the strongest.
+    /// `Smoothing::Off` is always there.
+    pub fn smoothings(&self) -> &[Smoothing] {
+        self.renderer.smoothings()
+    }
+
+    /// Smooths the edges of everything at the table; plates and texts on the screen always are.
+    /// It is off until a game turns it on. A kind the graphics card can't do becomes the next
+    /// weaker one.
+    pub fn set_smoothing(&mut self, smoothing: Smoothing) {
+        self.renderer.set_smoothing(smoothing);
     }
 
     /// Limits the frames per second; `None` means no limit. With VSync the screen limits them
@@ -276,14 +335,13 @@ impl Engine {
         self.renderer.resize(width, height);
     }
 
-    /// Draws one frame with all objects, plates and labels.
+    /// Draws one frame with all objects, plates, pictures and labels.
     pub(crate) fn render(&mut self) {
         self.renderer.render(
             &self.meshes,
             &self.textures,
             &self.objects,
-            &self.plates,
-            &self.labels,
+            (&self.plates, &self.pictures, &self.labels),
         );
     }
 

@@ -1,7 +1,7 @@
 //! Loadout Lab Engine: a small 3D engine for single-player card games.
 //!
 //! A game implements [`Game`] and starts with [`run`]. The engine opens the window, draws the
-//! game's objects, plates and labels every frame and tells the game which keys were pressed
+//! game's objects, plates, pictures and labels every frame and tells the game which keys were pressed
 //! and where the player clicked.
 
 mod camera;
@@ -9,15 +9,19 @@ mod engine;
 mod font;
 mod input;
 mod label;
+mod light;
 mod mesh;
 mod motion;
 mod object;
 mod overlay;
 mod pace;
+mod picture;
 mod plate;
 mod renderer;
 mod scene;
 mod settings;
+mod shadow;
+mod smoothing;
 mod texts;
 mod texture;
 mod window;
@@ -33,13 +37,17 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowAttributes, WindowId};
 
 pub use engine::Engine;
+pub use font::FontId;
 pub use input::Key;
 pub use label::{Anchor, Label};
-pub use mesh::MeshId;
+pub use light::{Light, Shadow, Shine};
+pub use mesh::{MeshId, Vertex};
 pub use motion::{Move, Mover, Pose, ease_in_out};
 pub use object::Object;
+pub use picture::Picture;
 pub use plate::Plate;
 pub use settings::{SettingValue, SettingsFile, system_language};
+pub use smoothing::Smoothing;
 pub use texts::{TextValue, Texts};
 pub use texture::TextureId;
 pub use window::{Screen, WindowMode};

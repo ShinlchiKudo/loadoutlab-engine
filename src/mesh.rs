@@ -1,5 +1,9 @@
 //! Meshes: shapes made of corners (vertices) and triangles, stored on the graphics card.
 
+use std::collections::HashMap;
+
+use glam::Vec3;
+
 use wgpu::util::DeviceExt;
 
 /// Identifies a mesh stored by the engine.
@@ -7,42 +11,81 @@ use wgpu::util::DeviceExt;
 pub struct MeshId(pub(crate) usize);
 
 /// One corner of a shape, laid out in memory exactly as the shader reads it.
+/// A game builds its own shapes from them, see `Engine::mesh`.
 #[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Vertex {
     /// Where the corner is (x, y, z).
     pub position: [f32; 3],
     /// Where the corner sits on the texture: (0, 0) is its top left, (1, 1) its bottom right.
+    /// Values beyond that need a texture that repeats (see `Engine::load_tiles`).
     pub uv: [f32; 2],
-    /// The corner's color (red, green, blue, each 0 to 1); it tints the texture.
+    /// The corner's color (red, green, blue); it tints the texture. 1 keeps the texture as it
+    /// is, less makes it darker and more makes it brighter.
     pub color: [f32; 3],
 }
 
-impl Vertex {
-    /// The shader's inputs: position, uv and color at `@location(0)`, `(1)` and `(2)`.
-    const ATTRIBUTES: [wgpu::VertexAttribute; 3] =
-        wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x3];
+/// How much two triangles may bend away from each other and still look like one round surface:
+/// the cosine of about 45 degrees.
+const ROUND: f32 = 0.7;
 
-    /// Tells the pipeline how one `Vertex` lies in the vertex buffer.
-    pub fn layout() -> wgpu::VertexBufferLayout<'static> {
-        wgpu::VertexBufferLayout {
-            // Bytes from one corner to the next.
-            array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
-            // Move to the next corner for every corner (not for every copy).
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &Self::ATTRIBUTES,
+/// A corner as it goes to the graphics card: with the direction its surface looks in (the normal). The light needs it.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct Corner {
+    vertex: Vertex,
+    normal: [f32; 3],
+}
+
+/// Gives every corner of every triangle its normal, tree corners per triangle. Where triangles
+/// meet ar a flat angle they share it, so a chip looks round. At a sharp edge, as one a box, every side keeps its own.
+fn corners(vertices: &[Vertex], indices: &[u16]) -> Vec<Corner> {
+    let vertex = |index: u16| vertices[usize::from(index)];
+    let place = |index: u16| vertex(index).position.map(|way| (way * 1e5).round() as i32);  // Corners closer than a hundredth of...
+    let triangles = indices.as_chunks::<3>().0;                                             // ... a millimeter are the same Place
+
+    // The cross product of two edges is upright on the trigangle. A big triangle gets a long
+    // one, so it counts more then a small one.
+    let mut fronts = Vec::new();
+    let mut around: HashMap<[i32; 3], Vec<Vec3>> = HashMap::new();
+    for triangle in triangles {
+        let [a, b, c] = triangle.map(|index| Vec3::from(vertex(index).position));
+        let front = (b - a).cross(c - a);
+        fronts.push(front.normalize_or_zero());
+        for &index in triangle {
+            around.entry(place(index)).or_default().push(front);
         }
     }
+
+    let mut corners = Vec::with_capacity(indices.len());
+    for (triangle, own) in triangles.iter().zip(fronts) {
+        for &index in triangle {
+            let same_surface: Vec3 = around[&place(index)]
+                .iter()
+                .filter(|front| front.normalize_or_zero().dot(own) > ROUND)
+                .sum();
+            corners.push(Corner {
+                vertex: vertex(index),
+                normal: same_surface.normalize_or(own).to_array(),
+            });
+        }
+    }
+    corners
 }
 
 /// A shape on the graphics card: its corners and the triangles between them.
 pub struct Mesh {
-    /// The corners.
-    vertex_buffer: wgpu::Buffer,
-    /// The triangles: three corner numbers each.
-    index_buffer: wgpu::Buffer,
-    /// How many corner numbers the index buffer holds.
-    index_count: u32,
+    /// The corners, three in a row for every triangle.
+    corner_buffer: wgpu::Buffer,
+    /// How many corners the buffer holds.
+    corner_count: u32,
+}
+
+/// Every triangle needs three corners that exist: the graphics card would read any other number
+/// from memory that isn't part of the shape.
+fn check(vertices: &[Vertex], indices: &[u16]) {
+    assert!(!indices.is_empty() && indices.len().is_multiple_of(3));
+    assert!(indices.iter().all(|&i| usize::from(i) < vertices.len()));
 }
 
 /// Builds an upward-facing disc with vertex zero at its center.
@@ -97,19 +140,19 @@ fn rounded_disc_geometry(radius: f32, height: f32) -> (Vec<Vertex>, Vec<u16>) {
         vertex.uv = vertex.uv.map(|v| 0.5 + (v - 0.5) * 0.55);
     }
 
-    // Radius, height and brightness from the inner lip down to the base.
+    // Radius and height from the inner lip down to the base.
     let profile = [
-        (radius * 0.60, height, 1.0),
-        (radius - bevel, height, 1.0),
-        (radius - bevel * 0.293, height - bevel * 0.293, 0.95),
-        (radius, height - bevel, 0.85),
-        (radius, bevel, 0.75),
-        (radius - bevel * 0.293, bevel * 0.293, 0.65),
-        (radius - bevel, 0.0, 0.60),
+        (radius * 0.60, height),
+        (radius - bevel, height),
+        (radius - bevel * 0.293, height - bevel * 0.293),
+        (radius, height - bevel),
+        (radius, bevel),
+        (radius - bevel * 0.293, bevel * 0.293),
+        (radius - bevel, 0.0),
     ];
 
     let mut previous = 1_u16;
-    for (r, y, brightness) in profile {
+    for (r, y) in profile {
         let first = vertices.len() as u16;
         let scale = r / radius;
         for point in &rim {
@@ -118,7 +161,7 @@ fn rounded_disc_geometry(radius: f32, height: f32) -> (Vec<Vertex>, Vec<u16>) {
                 position: [x * scale, y, z * scale],
                 // Sample inside the artwork so transparent borders do not cut holes in the side.
                 uv: point.uv.map(|v| 0.5 + (v - 0.5) * scale.min(0.94)),
-                color: [brightness; 3],
+                color: [1.0; 3],
             });
         }
 
@@ -138,7 +181,7 @@ fn rounded_disc_geometry(radius: f32, height: f32) -> (Vec<Vertex>, Vec<u16>) {
     vertices.push(Vertex {
         position: [0.0, 0.0, 0.0],
         uv: [0.5, 0.5],
-        color: [0.60; 3],
+        color: [1.0; 3],
     });
     for i in 0..SEGMENTS {
         let next = (i + 1) % SEGMENTS;
@@ -148,23 +191,35 @@ fn rounded_disc_geometry(radius: f32, height: f32) -> (Vec<Vertex>, Vec<u16>) {
 }
 
 impl Mesh {
-    /// Copies the corners and triangles to the graphics card.
+    /// The shader's inputs: position, uv, color and normal at `@location(0)` to `(3)`.
+    const ATTRIBUTES: [wgpu::VertexAttribute; 4] =
+        wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x3, 3 => Float32x3];
+
+    /// Tells the pipeline how one `Corner` lies in the buffer.
+    pub(crate) fn layout() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            // Bytes from one corner to the next.
+            array_stride: std::mem::size_of::<Corner>() as wgpu::BufferAddress,
+            // Move to the next corner for every corner (not for every copy).
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &Self::ATTRIBUTES,
+        }
+    }
+
+    /// Copies the corners and triangles to the graphics card, with the directions the light
+    /// needs.
     pub fn new(device: &wgpu::Device, label: &str, vertices: &[Vertex], indices: &[u16]) -> Self {
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        check(vertices, indices);
+        let corners = corners(vertices, indices);
+        let corner_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some(label),
             // bytemuck turns the corners into plain bytes.
-            contents: bytemuck::cast_slice(vertices),
+            contents: bytemuck::cast_slice(&corners),
             usage: wgpu::BufferUsages::VERTEX,
         });
-        let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(label),
-            contents: bytemuck::cast_slice(indices),
-            usage: wgpu::BufferUsages::INDEX,
-        });
         Self {
-            vertex_buffer,
-            index_buffer,
-            index_count: indices.len() as u32,
+            corner_buffer,
+            corner_count: corners.len() as u32,
         }
     }
 
@@ -205,8 +260,7 @@ impl Mesh {
     }
 
     /// A box standing on the table: its bottom at y = 0, around the middle in x and z.
-    /// It has no bottom side, since that one is never seen. Each side is a little darker
-    /// than the top, a simple stand-in for light.
+    /// It has no bottom side, since that one is never seen.
     pub fn cuboid(
         device: &wgpu::Device,
         label: &str,
@@ -220,12 +274,11 @@ impl Mesh {
         let z = length / 2.0;
         let mut vertices = Vec::new();
         let mut indices = Vec::new();
-        // One side: four corners, counter-clockwise seen from outside, and how bright it is.
-        let mut side = |corners: [[f32; 3]; 4], brightness: f32| {
+        // One side: four corners, counter-clockwise seen from outside.
+        let mut side = |corners: [[f32; 3]; 4]| {
             let first = vertices.len() as u16;
             let uvs = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
             for (position, uv) in corners.into_iter().zip(uvs) {
-                let color = color.map(|c| c * brightness);
                 vertices.push(Vertex {
                     position,
                     uv,
@@ -234,30 +287,98 @@ impl Mesh {
             }
             indices.extend_from_slice(&[first, first + 1, first + 2, first, first + 2, first + 3]);
         };
-        // Top: full brightness.
-        side([[-x, y, z], [x, y, z], [x, y, -z], [-x, y, -z]], 1.0);
+        // Top.
+        side([[-x, y, z], [x, y, z], [x, y, -z], [-x, y, -z]]);
         // Front, towards the player.
-        side([[-x, 0.0, z], [x, 0.0, z], [x, y, z], [-x, y, z]], 0.8);
+        side([[-x, 0.0, z], [x, 0.0, z], [x, y, z], [-x, y, z]]);
         // Right and left.
-        side([[x, 0.0, z], [x, 0.0, -z], [x, y, -z], [x, y, z]], 0.65);
-        side([[-x, 0.0, -z], [-x, 0.0, z], [-x, y, z], [-x, y, -z]], 0.65);
+        side([[x, 0.0, z], [x, 0.0, -z], [x, y, -z], [x, y, z]]);
+        side([[-x, 0.0, -z], [-x, 0.0, z], [-x, y, z], [-x, y, -z]]);
         // Back, towards the dealer.
-        side([[x, 0.0, -z], [-x, 0.0, -z], [-x, y, -z], [x, y, -z]], 0.5);
+        side([[x, 0.0, -z], [-x, 0.0, -z], [-x, y, -z], [x, y, -z]]);
         Self::new(device, label, &vertices, &indices)
     }
 
     /// Draws the mesh; the render pass must already have a pipeline set.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
-        pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-        pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint16);
-        // All triangles, 1 copy, no offset for the corner numbers.
-        pass.draw_indexed(0..self.index_count, 0, 0..1);
+        pass.set_vertex_buffer(0, self.corner_buffer.slice(..));
+        // All triangles, 1 copy.
+        pass.draw(0..self.corner_count, 0..1);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::rounded_disc_geometry;
+    use super::{Vec3, corners};
+    use super::{Vertex, check, rounded_disc_geometry};
+
+    /// Three corners in one place; only their number counts here.
+    const CORNERS: [Vertex; 3] = [Vertex {
+        position: [0.0; 3],
+        uv: [0.0; 2],
+        color: [1.0; 3],
+    }; 3];
+
+    #[test]
+    fn a_shape_with_all_its_corners_is_fine() {
+        check(&CORNERS, &[0, 1, 2, 2, 1, 0]);
+    }
+
+    #[test]
+    #[should_panic]
+    fn a_triangle_needs_corners_that_exist() {
+        check(&CORNERS, &[0, 1, 3]);
+    }
+
+    #[test]
+    #[should_panic]
+    fn a_triangle_needs_three_corners() {
+        check(&CORNERS, &[0, 1, 2, 0]);
+    }
+
+        /// A corner at this place.
+    fn at(position: [f32; 3]) -> Vertex {
+        Vertex {
+            position,
+            uv: [0.0; 2],
+            color: [1.0; 3],
+        }
+    }
+
+    #[test]
+    fn a_sharp_edge_keeps_two_directions() {
+        // A step: one triangle lies flat, the other stands upright at its front edge.
+        let step = [
+            at([0.0, 0.0, 0.0]),
+            at([1.0, 0.0, 0.0]),
+            at([0.0, 0.0, -1.0]),
+            at([0.0, -1.0, 0.0]),
+        ];
+        let corners = corners(&step, &[0, 1, 2, 0, 3, 1]);
+        assert!(corners[..3].iter().all(|c| c.normal == [0.0, 1.0, 0.0]));
+        assert!(corners[3..].iter().all(|c| c.normal == [0.0, 0.0, 1.0]));
+    }
+
+    #[test]
+    fn a_chip_is_round_and_flat_on_its_face() {
+        let (vertices, indices) = rounded_disc_geometry(0.020, 0.0034);
+        let corners = corners(&vertices, &indices);
+        assert_eq!(corners.len(), indices.len());
+        for corner in &corners {
+            let [x, y, z] = corner.vertex.position;
+            let normal = Vec3::from(corner.normal);
+            assert!((normal.length() - 1.0).abs() < 1e-4);
+            let outward = Vec3::new(x, 0.0, z);
+            if outward.length() < 0.010 && y > 0.0 {
+                // The middle of the face looks straight up.
+                assert!(normal.y > 0.999);
+            } else if outward.length() > 0.0199 {
+                // The side looks away from the middle, also between two straight pieces.
+                assert!(normal.dot(outward.normalize()) > 0.9);
+            }
+        }
+    }
+
 
     #[test]
     fn rounded_disc_has_a_closed_surface() {

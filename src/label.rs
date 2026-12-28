@@ -6,6 +6,8 @@
 
 use glam::Vec2;
 
+use crate::font::FontId;
+
 /// Which part of a label sits at its position. Up and down it is always the middle.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Anchor {
@@ -28,8 +30,16 @@ pub struct Label {
     pub anchor: Anchor,
     /// How big the letters are, in the same units.
     pub size: f32,
+    /// The font of the letters; `FontId::default()` is the first one the game loaded.
+    pub font: FontId,
     /// The color of the letters: red, green, blue and how solid they are (0 to 1).
     pub color: [f32; 4],
     /// The color of the plate behind the text; with a last number of 0 there is no plate.
     pub plate: [f32; 4],
+}
+
+impl Label {
+    /// The space between the text and the edge of its plate, as a part of the letter size. It
+    /// is there without a plate, too.
+    pub const PADDING: Vec2 = Vec2::new(0.55, 0.22);
 }

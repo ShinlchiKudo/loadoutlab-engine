@@ -2,15 +2,19 @@
 
 use image::RgbaImage;
 use image::imageops::{self, FilterType};
+use crate::light::Shine;
 
 /// The number of a texture the engine keeps (from `Engine::load_texture` or `Engine::white`).
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The default is the plain white one.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct TextureId(pub(crate) usize);
 
 /// An image on the graphics card, ready for the shader.
 pub struct Texture {
     /// Text needs the coverage of each glyph edge, even below half opacity.
     pub(crate) blend: bool,
+    ///How the lamp mirrors in it.
+    pub(crate) shine: Shine,
     /// The image and how to read it, plugged in the way the shader expects (`@group(1)`).
     bind_group: wgpu::BindGroup,
 }
@@ -98,6 +102,7 @@ impl Texture {
         Self {
             bind_group,
             blend: false,
+            shine: Shine::MATTE,
         }
     }
 
@@ -134,9 +139,12 @@ pub fn create_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 }
 
 /// How the shader reads textures: smooth between the pixels and between the mipmap levels.
-pub fn create_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+/// `edges` says what lies beyond the edges of the image: its last pixels, or the image again.
+pub fn create_sampler(device: &wgpu::Device, edges: wgpu::AddressMode) -> wgpu::Sampler {
     device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("texture sampler"),
+        address_mode_u: edges,
+        address_mode_v: edges,
         mag_filter: wgpu::FilterMode::Linear,
         min_filter: wgpu::FilterMode::Linear,
         mipmap_filter: wgpu::MipmapFilterMode::Linear,

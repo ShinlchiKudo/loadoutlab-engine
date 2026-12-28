@@ -12,6 +12,10 @@ use glam::Vec2;
 /// Width and height of the atlas in pixels.
 const ATLAS_SIZE: u32 = 2048;
 
+/// A loaded font: its place in the list of fonts. The default is the first one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct FontId(usize);
+
 /// A letter in the atlas and where it belongs in a line of text. All numbers are pixels.
 #[derive(Debug, Clone, Copy)]
 pub struct Glyph {
@@ -27,30 +31,31 @@ pub struct Glyph {
     pub advance: f32,
 }
 
-/// The font of all labels and the atlas with the letters used so far.
-pub struct Font {
-    /// The outlines from the font file.
-    outlines: fontdue::Font,
+/// The fonts of the labels and the atlas with the letters used so far.
+pub struct Fonts {
+    /// The outlines from each font file; a `FontId` is a place in this list. There is always
+    /// at least one.
+    outlines: Vec<fontdue::Font>,
     /// The atlas on the graphics card: one byte per pixel, how much of it the letter covers.
     atlas: wgpu::Texture,
     /// The atlas, plugged in the way the shader expects (`@group(0)` in overlay.wgsl).
     bind_group: wgpu::BindGroup,
-    /// Every letter in the atlas, by character and size in pixels.
-    glyphs: HashMap<(char, u32), Glyph>,
+    /// Every letter in the atlas, by font, character and size in pixels.
+    glyphs: HashMap<(FontId, char, u32), Glyph>,
     /// Where the next letter goes: the letters fill the atlas row by row.
     next: (u32, u32),
     /// The height of the tallest letter in the current row.
     row_height: u32,
 }
 
-impl Font {
-    /// Rasterizes one short line, with two transparent pixels around the ink.
+impl Fonts {
+    /// Rasterizes one short line in the first font, with two transparent pixels around the ink.
     pub(crate) fn text_image(&self, text: &str, color: [u8; 3]) -> Option<image::RgbaImage> {
         let mut glyphs = Vec::new();
         let mut pen = 0.0_f32;
 
         for c in text.chars() {
-            let (m, coverage) = self.outlines.rasterize(c, 96.0);
+            let (m, coverage) = self.outlines[0].rasterize(c, 96.0);
             let x = pen.round() as i32 + m.xmin;
             let y = -m.ymin - m.height as i32;
             pen += m.advance_width;
@@ -82,15 +87,14 @@ impl Font {
         Some(image)
     }
 
-    /// Reads the font file and creates the empty atlas.
+    /// Reads the first font file and creates the empty atlas.
     pub fn new(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
         bytes: &[u8],
     ) -> io::Result<Self> {
-        let outlines = fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let outlines = vec![read(bytes)?];
         let atlas = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("font atlas"),
             size: wgpu::Extent3d {
@@ -132,32 +136,39 @@ impl Font {
         })
     }
 
+    /// Reads another font file.
+    pub fn add(&mut self, bytes: &[u8]) -> io::Result<FontId> {
+        self.outlines.push(read(bytes)?);
+        Ok(FontId(self.outlines.len() - 1))
+    }
+
     /// The atlas, ready to be set with `set_bind_group(0, ...)`.
     pub fn bind_group(&self) -> &wgpu::BindGroup {
         &self.bind_group
     }
 
     /// How wide one line of text is, in pixels.
-    pub fn line_width(&self, line: &str, pixels: u32) -> f32 {
+    pub fn line_width(&self, font: FontId, line: &str, pixels: u32) -> f32 {
+        let outlines = &self.outlines[font.0];
         line.chars()
-            .map(|c| self.outlines.metrics(c, pixels as f32).advance_width)
+            .map(|c| outlines.metrics(c, pixels as f32).advance_width)
             .sum()
     }
 
     /// From one line of text to the next, in pixels.
-    pub fn line_height(&self, pixels: u32) -> f32 {
-        let (ascent, descent) = self.ascent_and_descent(pixels);
+    pub fn line_height(&self, font: FontId, pixels: u32) -> f32 {
+        let (ascent, descent) = self.ascent_and_descent(font, pixels);
         (ascent - descent).round()
     }
 
     /// From the top of a line down to its baseline, in pixels.
-    pub fn baseline(&self, pixels: u32) -> f32 {
-        self.ascent_and_descent(pixels).0.round()
+    pub fn baseline(&self, font: FontId, pixels: u32) -> f32 {
+        self.ascent_and_descent(font, pixels).0.round()
     }
 
     /// How far the letters reach above and below the baseline (below is negative).
-    fn ascent_and_descent(&self, pixels: u32) -> (f32, f32) {
-        match self.outlines.horizontal_line_metrics(pixels as f32) {
+    fn ascent_and_descent(&self, font: FontId, pixels: u32) -> (f32, f32) {
+        match self.outlines[font.0].horizontal_line_metrics(pixels as f32) {
             Some(metrics) => (metrics.ascent, metrics.descent),
             // A font without these numbers: a common guess.
             None => (0.8 * pixels as f32, -0.2 * pixels as f32),
@@ -166,11 +177,17 @@ impl Font {
 
     /// The letter `c` at this size. The first time it is drawn into the atlas, after that it
     /// is only looked up. `None` when the atlas is full (see `clear`).
-    pub fn glyph(&mut self, queue: &wgpu::Queue, c: char, pixels: u32) -> Option<Glyph> {
-        if let Some(glyph) = self.glyphs.get(&(c, pixels)) {
+    pub fn glyph(
+        &mut self,
+        queue: &wgpu::Queue,
+        font: FontId,
+        c: char,
+        pixels: u32,
+    ) -> Option<Glyph> {
+        if let Some(glyph) = self.glyphs.get(&(font, c, pixels)) {
             return Some(*glyph);
         }
-        let (metrics, coverage) = self.outlines.rasterize(c, pixels as f32);
+        let (metrics, coverage) = self.outlines[font.0].rasterize(c, pixels as f32);
         // One empty pixel all around, so neighbors in the atlas never shine through.
         let (width, height) = (metrics.width as u32 + 2, metrics.height as u32 + 2);
         let (x, y) = self.reserve(width, height)?;
@@ -187,7 +204,7 @@ impl Font {
             size,
             advance: metrics.advance_width,
         };
-        self.glyphs.insert((c, pixels), glyph);
+        self.glyphs.insert((font, c, pixels), glyph);
         Some(glyph)
     }
 
@@ -249,4 +266,10 @@ impl Font {
             },
         );
     }
+}
+
+/// The outlines from the bytes of a font file.
+fn read(bytes: &[u8]) -> io::Result<fontdue::Font> {
+    fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default())
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }

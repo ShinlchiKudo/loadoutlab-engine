@@ -44,6 +44,11 @@ impl Camera {
         self.target = target;
     }
 
+    /// Wehre the eye is.
+    pub fn eye(&self) -> Vec3 {
+        self.eye
+    }
+
     /// Follows a new window size.
     pub fn resize(&mut self, width: u32, height: u32) {
         self.aspect = width as f32 / height as f32;
