@@ -17,6 +17,10 @@ pub(crate) const MOTION_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16F
 /// be rounded away.
 const MIX_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
+/// How much sharper than usual the images on things are read. The mix of many frames shows finer
+/// details than a single one.
+pub(crate) const SHARPER: f32 = -0.8;
+
 /// After so many different shifts of the camera they start again.
 const SHIFTS: u32 = 64;
 
@@ -92,15 +96,21 @@ impl Recipes {
     }
 }
 
-/// The pictures of TAA in one size, and what it remembers of the last frame.
-pub(crate) struct Taa {
+/// The new frame in one size, and what is remembered of the last one. TAA, DLAA and DLSS (see
+/// dlss.rs) all mix it with the frames before.
+pub(crate) struct Fresh {
     size: Vec2,                         // Width and height of the pictures in pixels.
     color: wgpu::TextureView,           // The new frame,
     motion: wgpu::TextureView,          // how far every pixel in it moved,
     depth: wgpu::TextureView,           // and how far away it is.
+    shift: Vec2,                        // How far the camera shifted for it, in pixels.
+    past: Past,                         // The table in the last frame.
+}
+
+/// The mixes of TAA in one size.
+pub(crate) struct Taa {
     mixes: [Mix; 2],                    // The mix so far and the next one. They take turns.
     latest: usize,                      // Which of the two is the mix so far.
-    past: Past,                         // The table in the last frame.
 }
 
 /// A mix of many frames.
@@ -110,20 +120,68 @@ struct Mix {
     show: wgpu::BindGroup,              // Only this one, to show it.
 }
 
-impl Taa {
+impl Fresh {
     /// Empty pictures of this size. `format` is the one of the window.
     pub(crate) fn new(
         device: &wgpu::Device,
-        recipes: &Recipes,
         format: wgpu::TextureFormat,
         depth_format: wgpu::TextureFormat,
+        size: (u32, u32),
+    ) -> Self {
+        Self {
+            size: Vec2::new(size.0 as f32, size.1 as f32),
+            color: create_map(device, "new frame", size, format),
+            motion: create_map(device, "motion", size, MOTION_FORMAT),
+            depth: create_map(device, "depth", size, depth_format),
+            shift: Vec2::ZERO,
+            past: Past::default(),
+        }
+    }
+
+    /// Where the new frame is drawn into: its colors and how far every pixel moved.
+    pub(crate) fn targets(&self) -> [&wgpu::TextureView; 2] {
+        [&self.color, &self.motion]
+    }
+
+    /// The depth buffer of the new frame.
+    pub(crate) fn depth(&self) -> &wgpu::TextureView {
+        &self.depth
+    }
+
+    /// How far the camera shifted for the new frame, in pixels: to the right and up.
+    #[cfg_attr(not(feature = "dlss"), allow(dead_code))] // Only NVIDIA asks for it.
+    pub(crate) fn shift(&self) -> Vec2 {
+        self.shift
+    }
+
+    /// Whether there was no frame before this one.
+    #[cfg_attr(not(feature = "dlss"), allow(dead_code))] // Only NVIDIA asks for it.
+    pub(crate) fn is_first(&self) -> bool {
+        self.past.still < 0.0
+    }
+
+    /// Plans the next frame. `camera` is the camera's matrix.
+    pub(crate) fn next(&mut self, camera: Mat4, objects: &[Object]) -> Plan {
+        self.shift = shift(self.past.shift);
+        self.past.next(camera, objects, self.size)
+    }
+
+    /// Something looks different from now on, although nothing moves: the light or a shine.
+    pub(crate) fn changed(&mut self) {
+        self.past.still = self.past.still.min(0.0);
+    }
+}
+
+impl Taa {
+    /// Empty mixes for frames of this size.
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        recipes: &Recipes,
+        fresh: &Fresh,
         texture_layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
         size: (u32, u32),
     ) -> Self {
-        let color = create_map(device, "TAA frame", size, format);
-        let motion = create_map(device, "TAA motion", size, MOTION_FORMAT);
-        let depth = create_map(device, "TAA depth", size, depth_format);
         let mixes = ["TAA mix 1", "TAA mix 2"].map(|label| {
             let view = create_map(device, label, size, MIX_FORMAT);
             let sampler = wgpu::BindGroupEntry {
@@ -143,42 +201,14 @@ impl Taa {
                 &[
                     entry(0, &view),
                     sampler,
-                    entry(2, &color),
-                    entry(3, &motion),
-                    entry(4, &depth),
+                    entry(2, &fresh.color),
+                    entry(3, &fresh.motion),
+                    entry(4, &fresh.depth),
                 ],
             );
             Mix { view, next, show }
         });
-        Self {
-            size: Vec2::new(size.0 as f32, size.1 as f32),
-            color,
-            motion,
-            depth,
-            mixes,
-            latest: 0,
-            past: Past::default(),
-        }
-    }
-
-    /// Where the new frame is drawn into: its colors and how far every pixel moved.
-    pub(crate) fn targets(&self) -> [&wgpu::TextureView; 2] {
-        [&self.color, &self.motion]
-    }
-
-    /// The depth buffer of the new frame.
-    pub(crate) fn depth(&self) -> &wgpu::TextureView {
-        &self.depth
-    }
-
-    /// Plans the next frame. `camera` is the camera's matrix.
-    pub(crate) fn next(&mut self, camera: Mat4, objects: &[Object]) -> Plan {
-        self.past.next(camera, objects, self.size)
-    }
-
-    /// Something looks different from now on, although nothing moves: the light or a shine.
-    pub(crate) fn changed(&mut self) {
-        self.past.still = self.past.still.min(0.0);
+        Self { mixes, latest: 0 }
     }
 
     /// Mixes the new frame with the ones before and shows the result in the window.
@@ -186,6 +216,7 @@ impl Taa {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         recipes: &Recipes,
+        fresh: &Fresh,
         window: &wgpu::TextureView,
     ) {
         let old = &self.mixes[self.latest];
@@ -213,7 +244,7 @@ impl Taa {
             }
             pass.draw(0..3, 0..1);
         };
-        let still = bytemuck::bytes_of(&self.past.still);
+        let still = bytemuck::bytes_of(&fresh.past.still);
         draw("TAA mix", &new.view, &recipes.mix, &old.next, still);
         draw("TAA show", window, &recipes.show, &new.show, &[]);
     }

@@ -10,6 +10,7 @@ use winit::event_loop::OwnedDisplayHandle;
 use winit::window::Window;
 
 use crate::camera::Camera;
+use crate::dlss::{self, Dlss, Nvidia};
 use crate::font::{FontId, Fonts};
 use crate::label::Label;
 use crate::light::{Frame, Light};
@@ -20,8 +21,8 @@ use crate::picture::Picture;
 use crate::plate::Plate;
 use crate::scene::{self, Scene};
 use crate::shadow::ShadowMap;
-use crate::smoothing::{self, Smoothing};
-use crate::taa::{self, Taa};
+use crate::smoothing::{self, DlssQuality, Smoothing};
+use crate::taa::{self, Fresh, Taa};
 use crate::texture::{self, Texture};
 
 /// The pixel format of the depth buffer: one 32-bit float per pixel.
@@ -65,6 +66,53 @@ fn rows(transform: Mat4) -> [Vec4; 3] {
     [transform.x_axis, transform.y_axis, transform.z_axis]
 }
 
+/// The opened graphics card and the part of the window it draws into.
+pub(crate) struct Card {
+    pub(crate) surface: wgpu::Surface<'static>,
+    pub(crate) adapter: wgpu::Adapter,
+    pub(crate) device: wgpu::Device,
+    pub(crate) queue: wgpu::Queue,
+}
+
+impl Card {
+    /// Looks for a graphics card that fits the window and opens it with `open`, which gets the
+    /// card and what the engine needs from it. Returns None if there is none or `open` can't do it.
+    pub(crate) fn open(
+        instance: &wgpu::Instance,
+        window: &Arc<Window>,
+        open: impl FnOnce(
+            &wgpu::Adapter,
+            &wgpu::DeviceDescriptor,
+        ) -> Option<(wgpu::Device, wgpu::Queue)>,
+    ) -> Option<Self> {
+        let surface = instance.create_surface(window.clone()).ok()?;
+        // wgpu's setup functions are async; block_on simply waits for the answer.
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: Some(&surface),
+            ..Default::default()
+        }))
+        .ok()?;
+        // Immediates must be switched on: room for one `ObjectData` per draw call. The other
+        // feature allows more kinds of edge smoothing; a card without it still works.
+        let wishes = wgpu::DeviceDescriptor {
+            required_features: wgpu::Features::IMMEDIATES
+                | (adapter.features() & smoothing::CARD_FORMATS),
+            required_limits: wgpu::Limits {
+                max_immediate_size: IMMEDIATE_SIZE,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let (device, queue) = open(&adapter, &wishes)?;
+        Some(Self {
+            surface,
+            adapter,
+            device,
+            queue,
+        })
+    }
+}
+
 /// Everything needed to draw into the window.
 pub struct Renderer {
     /// The part of the window wgpu draws into.
@@ -99,9 +147,17 @@ pub struct Renderer {
     /// The recipe for stretching that picture over the window.
     stretch: wgpu::RenderPipeline,
 
-    /// The pictures of TAA while it is on, and how they are mixed.
+    /// The new frame, while the edge smoothing mixes it with the ones before.
+    fresh: Option<Fresh>,
+
+    /// The mixes of TAA while it is on, and how they are made.
     taa: Option<Taa>,
     taa_recipes: taa::Recipes,
+
+    /// NVIDIA's part of the graphics card, if it has one, and DLAA or DLSS while it is on.
+    nvidia: Option<Nvidia>,
+    dlss: Option<Dlss>,
+    dlss_quality: DlssQuality,
 
     /// Where the game is seen from.
     camera: Camera,
@@ -141,40 +197,35 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    /// Opens the graphics card and connects it to the window.
-    pub fn new(window: Arc<Window>, display: OwnedDisplayHandle) -> Self {
+    /// Opens the graphics card and connects it to the window. `id` is the number of the game.
+    pub fn new(window: Arc<Window>, display: OwnedDisplayHandle, id: Option<u128>) -> Self {
         let size = window.inner_size();
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(
-            Box::new(display),
-        ));
-        let surface = instance
-            .create_surface(window)
-            .expect("could not create the surface");
-        // wgpu's setup functions are async; block_on simply waits for the answer.
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            compatible_surface: Some(&surface),
-            ..Default::default()
-        }))
-        .expect("no graphics card found");
-        // Immediates must be switched on: room for one `ObjectData` per draw call. The other
-        // feature allows more kinds of edge smoothing; a card without it still works.
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            required_features: wgpu::Features::IMMEDIATES
-                | (adapter.features() & smoothing::CARD_FORMATS),
-            required_limits: wgpu::Limits {
-                max_immediate_size: IMMEDIATE_SIZE,
-                ..Default::default()
-            },
-            ..Default::default()
-        }))
-        .expect("could not open the graphics card");
+        // First with NVIDIA's extras. If that doesn't work, every other card will do.
+        let (card, nvidia) = match id.and_then(|id| dlss::open(&window, id)) {
+            Some((card, nvidia)) => (card, Some(nvidia)),
+            None => {
+                let wishes = wgpu::InstanceDescriptor::new_with_display_handle(Box::new(display));
+                let instance = wgpu::Instance::new(wishes);
+                let card = Card::open(&instance, &window, |adapter, wishes| {
+                    pollster::block_on(adapter.request_device(wishes)).ok()
+                });
+                (card.expect("could not open a graphics card"), None)
+            }
+        };
+        let Card {
+            surface,
+            adapter,
+            device,
+            queue,
+        } = card;
         let mut config = surface
             .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .expect("the surface does not fit this graphics card");
         // The default config takes whatever the driver names first, and that isn't always VSync.
         config.present_mode = present_mode(true);
         surface.configure(&device, &config);
-        let smoothings = smoothing::possible(&adapter, &device, [config.format, DEPTH_FORMAT]);
+        let formats = [config.format, DEPTH_FORMAT];
+        let smoothings = smoothing::possible(&adapter, &device, formats, nvidia.is_some());
         let smoothing = Smoothing::Off;
         let window = (config.width, config.height);
         let depth_view = smoothing::create_target(&device, "depth", window, 1, DEPTH_FORMAT);
@@ -214,8 +265,12 @@ impl Renderer {
             resolution: None,
             scene: None,
             stretch,
+            fresh: None,
             taa: None,
             taa_recipes,
+            nvidia,
+            dlss: None,
+            dlss_quality: DlssQuality::Quality,
             camera,
             light: Light::default(),
             shadows,
@@ -326,8 +381,8 @@ impl Renderer {
 
     /// Something looks different now without having moved. TAA has to know that.
     pub fn changed(&mut self) {
-        if let Some(taa) = &mut self.taa {
-            taa.changed();
+        if let Some(fresh) = &mut self.fresh {
+            fresh.changed();
         }
     }
 
@@ -382,8 +437,18 @@ impl Renderer {
                 smoothing,
             );
             self.fit_scene();
-            // TAA shifts the camera a little; without it the camera stands still again.
+            // TAA, DLAA and DLSS shift the camera a little; without them it stands still again.
             self.write_camera();
+        }
+    }
+
+    /// Changes how small DLSS draws the table.
+    pub fn set_dlss_quality(&mut self, quality: DlssQuality) {
+        if self.dlss_quality != quality {
+            self.dlss_quality = quality;
+            if self.smoothing == Smoothing::Dlss {      // While something else is on, it is only remembered.
+                self.fit_scene();
+            }
         }
     }
 
@@ -392,20 +457,26 @@ impl Renderer {
     fn fit_scene(&mut self) {
         let window = (self.config.width, self.config.height);
         let size = scene::size(window, self.resolution);
-        // TAA has pictures of its own, in every size.
-        self.taa = (self.smoothing == Smoothing::Taa).then(|| {
-            Taa::new(
-                &self.device,
-                &self.taa_recipes,
-                self.config.format,
-                DEPTH_FORMAT,
-                &self.texture_layout,
-                &self.sampler,
-                size,
-            )
-        });
-        if let Some(taa) = &self.taa {
-            self.depth_view = taa.depth().clone();
+        // TAA, DLAA and DLSS have pictures of their own, in every size.
+        (self.fresh, self.taa, self.dlss) = (None, None, None);
+        if self.smoothing.mixes() {
+            self.dlss = self.create_dlss(size);
+            // For DLSS the table is drawn smaller than the finished picture.
+            let draw_size = self.dlss.as_ref().map_or(size, Dlss::draw_size);
+            let fresh = Fresh::new(&self.device, self.config.format, DEPTH_FORMAT, draw_size);
+            // When NVIDIA can't do this size, TAA takes over.
+            if self.dlss.is_none() {
+                self.taa = Some(Taa::new(
+                    &self.device,
+                    &self.taa_recipes,
+                    &fresh,
+                    &self.texture_layout,
+                    &self.sampler,
+                    size,
+                ));
+            }
+            self.depth_view = fresh.depth().clone();
+            self.fresh = Some(fresh);
             self.samples = None;
             self.scene = None;
             return;
@@ -423,8 +494,29 @@ impl Renderer {
                 &self.texture_layout,
                 &self.sampler,
                 size,
+                wgpu::TextureUsages::RENDER_ATTACHMENT,
             )
         });
+    }
+
+    /// DLAA or DLSS for a picture of this size, if it is chosen and NVIDIA can do it.
+    fn create_dlss(&self, size: (u32, u32)) -> Option<Dlss> {
+        let nvidia = self.nvidia.as_ref()?;
+        let quality = match self.smoothing {
+            Smoothing::Dlaa => None,
+            Smoothing::Dlss => Some(self.dlss_quality),
+            _ => return None,
+        };
+        let result = Scene::new(
+            &self.device,
+            dlss::RESULT_FORMAT,
+            &self.texture_layout,
+            &self.sampler,
+            size,
+            // NVIDIA writes into it, and empties it before the first frame.
+            wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_DST,
+        );
+        Dlss::new(nvidia, &self.device, &self.queue, result, size, quality)
     }
 
     /// Writes the camera and the light into their buffer, where the shader reads them.
@@ -460,12 +552,14 @@ impl Renderer {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        // TAA shifts the camera a little and remembers where everything was in the last frame.
-        // Without it that doesn't matter.
-        let places = match &mut self.taa {
-            Some(taa) => {
-                let plan = taa.next(self.camera.view_projection(), objects);
-                let frame = Frame::new(&self.camera, &self.light).shifted(plan.shift, plan.camera);
+        // TAA, DLAA and DLSS shift the camera a little and have to know where everything was in the
+        // last frame. Without them that doesn't matter.
+        let places = match &mut self.fresh {
+            Some(fresh) => {
+                let plan = fresh.next(self.camera.view_projection(), objects);
+                let sharper = self.dlss.as_ref().map_or(taa::SHARPER, Dlss::sharper);
+                let frame = Frame::new(&self.camera, &self.light);
+                let frame = frame.mixed(plan.shift, plan.camera, sharper);
                 self.queue
                     .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&frame));
                 plan.places
@@ -519,10 +613,10 @@ impl Renderer {
                 },
             })
         };
-        // TAA also needs to know how far every pixel moved; the room doesn't.
-        let attachments = match &self.taa {
-            Some(taa) => {
-                let [color, motion] = taa.targets();
+        // They also need to know how far every pixel moved; the room doesn't.
+        let attachments = match &self.fresh {
+            Some(fresh) => {
+                let [color, motion] = fresh.targets();
                 let still = wgpu::Color::TRANSPARENT;
                 vec![
                     attachment(color, None, room, wgpu::StoreOp::Store),
@@ -541,8 +635,8 @@ impl Renderer {
                     view: &self.depth_view,
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(1.0),
-                        // Only TAA needs the depth values after this pass.
-                        store: if self.taa.is_some() {
+                        // Only TAA, DLAA and DLSS need the depth values after this pass.
+                        store: if self.fresh.is_some() {
                             wgpu::StoreOp::Store
                         } else {
                             wgpu::StoreOp::Discard
@@ -567,8 +661,20 @@ impl Renderer {
         if let Some(scene) = &self.scene {
             scene.stretch(&mut encoder, &self.stretch, &view);
         }
-        if let Some(taa) = &mut self.taa {
-            taa.finish(&mut encoder, &self.taa_recipes, &view);
+        if let (Some(taa), Some(fresh)) = (&mut self.taa, &self.fresh) {
+            taa.finish(&mut encoder, &self.taa_recipes, fresh, &view);
+        }
+        // All commands of this frame, in their order. NVIDIA's own ones come right after the table.
+        let mut commands = Vec::new();
+        if let (Some(dlss), Some(nvidia), Some(fresh)) = (&mut self.dlss, &self.nvidia, &self.fresh)
+        {
+            let mix = dlss.mix(nvidia, &mut encoder, fresh);
+            let next = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            commands.push(std::mem::replace(&mut encoder, next).finish());
+            commands.extend(mix);
+            dlss.show(&mut encoder, &self.stretch, &view);
         }
         // Plates, pictures and labels come last, in a render pass of their own without a depth buffer.
         let area = self.area();
@@ -585,7 +691,8 @@ impl Renderer {
             },
             area,
         );
-        self.queue.submit([encoder.finish()]);
+        commands.push(encoder.finish());
+        self.queue.submit(commands);
         self.queue.present(frame);
     }
 }
@@ -629,8 +736,9 @@ fn create_mesh_pipelines(
             // The picture itself is never see-through.
             write_mask: wgpu::ColorWrites::COLOR,
         })];
-        // For TAA solid things also write how far they moved. Prints move with what is below them.
-        if smoothing == Smoothing::Taa {
+        // For TAA, DLAA and DLSS solid things also write how far they moved. Prints move with what
+        // is below them.
+        if smoothing.mixes() {
             targets.push(Some(wgpu::ColorTargetState {
                 format: taa::MOTION_FORMAT,
                 blend: None,
@@ -686,7 +794,7 @@ fn create_mesh_pipelines(
     let solid = match smoothing {
         Smoothing::Off => "fs_main",
         Smoothing::Msaa2 | Smoothing::Msaa4 | Smoothing::Msaa8 => "fs_smooth",
-        Smoothing::Taa => "fs_moving",
+        Smoothing::Taa | Smoothing::Dlaa | Smoothing::Dlss => "fs_moving",
     };
     (
         build(solid, wgpu::BlendState::REPLACE, true),

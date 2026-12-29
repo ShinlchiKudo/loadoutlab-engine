@@ -7,7 +7,7 @@ struct Frame {
     view_projection: mat4x4<f32>, // The camera's matrix (see `Camera::view_projection` in camera.rs).
     steady: mat4x4<f32>,    // The same without the small shift of TAA (see taa.rs),
     before: mat4x4<f32>,    // and how it was in the last frame.
-    eye: vec4<f32>,     // Where the camera is.
+    eye: vec4<f32>,     // Where the camera is; w: how much sharper images are read, below 0 is sharper.
     lamp: vec4<f32>,    // Where the lamp hangs,
     color: vec4<f32>,   // and its color.
     room: vec4<f32>,    // The light of the room; w: how much more of it surfaces get that face the player.

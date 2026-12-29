@@ -86,7 +86,7 @@ pub(crate) struct Frame {
     view_projection: Mat4,
     steady: Mat4,   // The camera's matrix without the small shift of TAA,
     before: Mat4,   // and the same in the last frame.
-    eye: Vec4,
+    eye: Vec4,      // Where the camera is, then how much sharper images are read.
     lamp: Vec4,
     color: Vec4,
     room: Vec4,     // The light of the room, then `front`.
@@ -115,12 +115,13 @@ impl Frame {
         }
     }
 
-    /// The same for a frame of TAA: the picture shifts by `shift`, and `before` is the camera's
-    /// matrix in the last frame.
-    pub(crate) fn shifted(self, shift: Vec2, before: Mat4) -> Self {
+    /// The same for a frame that is mixed: the picture shifts by `shift`, `before` is the camera's
+    /// matrix in the last frame, and images are read sharper than usual by `sharper`.
+    pub(crate) fn mixed(self, shift: Vec2, before: Mat4, sharper: f32) -> Self {
         Self {
             view_projection: Mat4::from_translation(shift.extend(0.0)) * self.steady,
             before,
+            eye: self.eye.truncate().extend(sharper),
             ..self
         }
     }

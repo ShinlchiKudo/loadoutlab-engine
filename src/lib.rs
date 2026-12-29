@@ -5,6 +5,11 @@
 //! and where the player clicked.
 
 mod camera;
+#[cfg(feature = "dlss")]
+mod dlss;
+#[cfg(not(feature = "dlss"))]
+#[path = "no_dlss.rs"]
+mod dlss;
 mod engine;
 mod font;
 mod input;
@@ -48,7 +53,7 @@ pub use object::{Object, Thing};
 pub use picture::Picture;
 pub use plate::Plate;
 pub use settings::{SettingValue, SettingsFile, system_language};
-pub use smoothing::Smoothing;
+pub use smoothing::{DlssQuality, Smoothing};
 pub use texts::{TextValue, Texts};
 pub use texture::TextureId;
 pub use window::{Screen, WindowMode};
@@ -70,6 +75,12 @@ pub trait Game {
     /// reads them here. Later `engine.set_window` changes it.
     fn window() -> WindowMode {
         WindowMode::default()
+    }
+
+    /// A number that only this game has, made up once and never changed. NVIDIA wants it for DLAA
+    /// and DLSS; a game without one doesn't get them.
+    fn id() -> Option<u128> {
+        None
     }
 
     /// Creates the game: load images, build meshes, set the camera, fill `engine.objects`.
@@ -145,7 +156,8 @@ impl<G: Game> ApplicationHandler for App<G> {
                     .create_window(attributes)
                     .expect("could not create the window"),
             );
-            let mut engine = Engine::new(window.clone(), event_loop.owned_display_handle());
+            let mut engine =
+                Engine::new(window.clone(), event_loop.owned_display_handle(), G::id());
             engine.set_resolution(mode.resolution());
             engine.set_screen(window::screen(&window));
             self.game = Some(G::start(&mut engine));

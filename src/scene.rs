@@ -29,13 +29,14 @@ pub(crate) struct Scene {
 }
 
 impl Scene {
-    /// An empty picture of this size, in the pixel format of the window.
+    /// An empty picture of this size. `usage` is what else happens to it.
     pub(crate) fn new(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
         (width, height): (u32, u32),
+        usage: wgpu::TextureUsages,
     ) -> Self {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("scene"),
@@ -48,8 +49,8 @@ impl Scene {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format,
-            // First it is drawn into, then the shader reads it.
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            // First something is drawn into it, then the shader reads it.
+            usage: usage | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });

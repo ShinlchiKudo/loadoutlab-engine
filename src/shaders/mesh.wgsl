@@ -92,18 +92,18 @@ fn fs_smooth(in: VertexOutput) -> @location(0) vec4<f32> {
     return vec4<f32>(lit(base, in.place, in.normal, object.shine), covers);
 }
 
-// What a frame of TAA needs from every pixel.
+// What a frame that is mixed needs from every pixel.
 struct Moving {
     @location(0) color: vec4<f32>,
     // How far it moved since the last frame, to the right and down. 1 is the whole picture.
     @location(1) motion: vec2<f32>,
 };
 
-// The same as `fs_main` for TAA (see taa.rs).
+// The same as `fs_main` for TAA, DLAA and DLSS (see taa.rs and dlss.rs).
 @fragment
 fn fs_moving(in: VertexOutput) -> Moving {
     // The mix of many frames shows finer details than a single one, so the image can be sharper.
-    let texel = textureSampleBias(object_texture, object_sampler, in.uv, -0.8);
+    let texel = textureSampleBias(object_texture, object_sampler, in.uv, frame.eye.w);
     if texel.a < 0.5 {
         discard;
     }
@@ -120,7 +120,8 @@ fn fs_moving(in: VertexOutput) -> Moving {
 // Keep fractional glyph coverage so the chip shows through along the edges.
 @fragment
 fn fs_text(in: VertexOutput) -> @location(0) vec4<f32> {
-    let texel = textureSample(object_texture, object_sampler, in.uv);
+    // Letters get blurry quickly when many frames are mixed, so they are read sharper as well.
+    let texel = textureSampleBias(object_texture, object_sampler, in.uv, frame.eye.w);
     let base = texel.rgb * in.color;
     return vec4<f32>(lit(base, in.place, in.normal, object.shine), texel.a);
 }

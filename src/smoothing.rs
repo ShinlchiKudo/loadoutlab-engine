@@ -15,26 +15,52 @@ pub enum Smoothing {
     Msaa4,  // Four samples per pixel.
     Msaa8,  // Eight samples per pixel.
     Taa,    // One sample per pixel, mixed with the frames before (see taa.rs).
+    Dlaa,   // The same, but NVIDIA mixes them (see dlss.rs).
+    Dlss,   // The table is drawn smaller, and NVIDIA also makes it big again.
+}
+
+/// How small DLSS draws the table, see `Engine::set_dlss_quality`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DlssQuality {
+    Performance,    // Half as wide and half as high: a quarter of the pixels.
+    Balanced,       // In between.
+    Quality,        // Two thirds as wide and as high. It looks best.
+}
+
+impl DlssQuality {
+    /// All of them, from the fewest pixels to the most.
+    pub const ALL: [DlssQuality; 3] = [
+        DlssQuality::Performance,
+        DlssQuality::Balanced,
+        DlssQuality::Quality,
+    ];
 }
 
 impl Smoothing {
     /// All of them, from the weakest to the strongest.
-    pub const ALL: [Smoothing; 5] = [
+    pub const ALL: [Smoothing; 7] = [
         Smoothing::Off,
         Smoothing::Msaa2,
         Smoothing::Msaa4,
         Smoothing::Msaa8,
         Smoothing::Taa,
+        Smoothing::Dlaa,
+        Smoothing::Dlss,
     ];
 
     /// How many samples every pixel gets.
     pub(crate) fn samples(self) -> u32 {
         match self {
-            Smoothing::Off | Smoothing::Taa => 1,
+            Smoothing::Off | Smoothing::Taa | Smoothing::Dlaa | Smoothing::Dlss => 1,
             Smoothing::Msaa2 => 2,
             Smoothing::Msaa4 => 4,
             Smoothing::Msaa8 => 8,
         }
+    }
+
+    /// Whether it mixes the new frame with the ones before.
+    pub(crate) fn mixes(self) -> bool {
+        self >= Smoothing::Taa
     }
 
     /// The kind itself when it is one of the `possible` ones, otherwise the next weaker one.
@@ -50,11 +76,13 @@ impl Smoothing {
 }
 
 /// The kinds this graphics card can do, from the weakest to the strongest. It has to be able to 
-/// do them with every one of the `formats`: the one for colors anf the one for depth.
+/// do them with every one of the `formats`: the one for colors anf the one for depth. `nvidia`
+/// says whether DLAA and DLSS work on it.
 pub(crate) fn possible(
     adapter: &wgpu::Adapter,
     device: &wgpu::Device,
     formats: [wgpu::TextureFormat; 2],
+    nvidia: bool,
 ) -> Vec<Smoothing> {
     let asks_card = device.features().contains(CARD_FORMATS);
     let can = |format: wgpu::TextureFormat, samples: u32| {
@@ -67,6 +95,7 @@ pub(crate) fn possible(
     };
     let mut kinds = Smoothing::ALL.to_vec();
     kinds.retain(|kind| formats.iter().all(|&format| can(format, kind.samples())));
+    kinds.retain(|&kind| nvidia || kind < Smoothing::Dlaa);
     kinds
 }
 
@@ -99,12 +128,12 @@ pub(crate) fn create_target(
 
 #[cfg(test)]
 mod tests {
-    use super::Smoothing::{self, Msaa2, Msaa4, Msaa8, Off, Taa};
+    use super::Smoothing::{self, Dlaa, Dlss, Msaa2, Msaa4, Msaa8, Off, Taa};
 
     #[test]
     fn every_msaa_has_more_samples_than_the_one_before() {
-        // TAA needs only one, because it mixes several frames.
-        assert_eq!(Smoothing::ALL.map(Smoothing::samples), [1, 2, 4, 8, 1]);
+        // The others need only one, because they mix several frames.
+        assert_eq!(Smoothing::ALL.map(Smoothing::samples), [1, 2, 4, 8, 1, 1, 1]);
         assert!(Smoothing::ALL.is_sorted());
     }
 
@@ -117,5 +146,8 @@ mod tests {
         assert_eq!(Msaa4.among(&[]), Off);
         assert_eq!(Taa.among(&Smoothing::ALL), Taa);
         assert_eq!(Taa.among(&[Off, Msaa4]), Msaa4);
+        // Without an NVIDIA card TAA does the work of DLAA and DLSS.
+        assert_eq!(Dlaa.among(&[Off, Msaa4, Taa]), Taa);
+        assert_eq!(Dlss.among(&[Off, Msaa4, Taa]), Taa);
     }
 }

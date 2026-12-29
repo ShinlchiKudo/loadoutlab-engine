@@ -17,7 +17,7 @@ use crate::object::Object;
 use crate::picture::Picture;
 use crate::plate::Plate;
 use crate::renderer::Renderer;
-use crate::smoothing::Smoothing;
+use crate::smoothing::{DlssQuality, Smoothing};
 use crate::texture::{Texture, TextureId};
 use crate::window::{Screen, WindowMode};
 
@@ -56,8 +56,8 @@ pub struct Engine {
 
 impl Engine {
     /// Opens the graphics card for the window and prepares the white texture.
-    pub(crate) fn new(window: Arc<Window>, display: OwnedDisplayHandle) -> Self {
-        let renderer = Renderer::new(window, display);
+    pub(crate) fn new(window: Arc<Window>, display: OwnedDisplayHandle, id: Option<u128>) -> Self {
+        let renderer = Renderer::new(window, display, id);
         let white_pixel = RgbaImage::from_pixel(1, 1, Rgba([255, 255, 255, 255]));
         let white = renderer.create_texture("white", white_pixel);
         Self {
@@ -283,6 +283,12 @@ impl Engine {
     /// weaker one.
     pub fn set_smoothing(&mut self, smoothing: Smoothing) {
         self.renderer.set_smoothing(smoothing);
+    }
+
+    /// How small DLSS draws the table before NVIDIA makes the picture big again. It only count for `Smoothing::DLSS`
+    /// and is `DLSSQuality::Quality` until a game changes it.
+    pub fn set_dlss_quality(&mut self, quality: DlssQuality) {
+        self.renderer.set_dlss_quality(quality);
     }
 
     /// Limits the frames per second; `None` means no limit. With VSync the screen limits them

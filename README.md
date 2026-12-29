@@ -29,7 +29,7 @@ Works today:
 - Rounded discs with a recessed face and a closed base
 - Transparent artwork and text on 3D surfaces using the loaded font
 - Light: one lamp over the table, soft shadows, and surfaces that shine like gold or stay matte like cloth
-- Edge smoothing (MSAA 2×, 4× or 8×, as far as the graphics card can do it, or TAA), which a game can change while it runs
+- Edge smoothing (MSAA 2×, 4× or 8×, as far as the graphics card can do it, or TAA; on NVIDIA RTX cards also DLAA and DLSS, see below), which a game can change while it runs
 - Screen picking on horizontal planes so each game can test its own shapes
 - A window with a chosen size, or fullscreen with a chosen resolution, which a game can change while it runs
 - VSync on or off, and a limit for the frame rate
@@ -55,6 +55,17 @@ cargo build
 cargo test
 ```
 
+## DLAA and DLSS on NVIDIA cards
+
+DLAA and DLSS are extra kinds of edge smoothing for RTX cards. With DLAA a neural network from NVIDIA mixes the frames in full size. With DLSS the 3D picture is drawn smaller, and the network makes it big again. They aren't built unless you ask for them with the feature `dlss`; everything else works without it. They need Vulkan and were only tested on Windows. The engine doesn't contain anything from NVIDIA, so whoever builds with it needs:
+
+- [NVIDIA's DLSS SDK](https://github.com/NVIDIA/DLSS), tag `v310.9.16`, under NVIDIA's own license. Set `DLSS_SDK` to its folder
+- the [Vulkan SDK](https://vulkan.lunarg.com/sdk/home). Its installer sets `VULKAN_SDK`
+- [LLVM](https://github.com/llvm/llvm-project/releases). Set `LIBCLANG_PATH` to its `bin` folder
+- `nvngx_dlss.dll` from `lib/Windows_x86_64/rel` of the SDK next to the finished program
+
+Whoever ships a game with that file has to follow NVIDIA's license; among other things it asks for NVIDIA's logo at the start and in the credits.
+
 ## License
 
 Licensed under either of
@@ -70,6 +81,7 @@ Unless you explicitly state otherwise, any contribution intentionally submitted 
 
 ### Unreleased
 
+- `Smoothing::Dlaa` and `Smoothing::Dlss` smooth the edges with NVIDIA's network, only with the feature `dlss`. `Engine::set_dlss_quality` says how small DLSS draws the 3D picture (`DlssQuality`), and `Game::id` is the number NVIDIA wants for every game. It has a default, so other games don't change
 - `Smoothing::Taa` smooths the edges with the frames before (TAA). For that the engine has to find moving things again: `Object::thing` names the thing an object belongs to (`Thing`, for example `("card", 17)`). Existing `Object` literals need `thing: None`
 - `Engine::set_smoothing` smooths the edges of everything at the table (`Smoothing`: off, or MSAA with 2, 4 or 8 samples per pixel), and `Engine::smoothings` tells which kinds the graphics card can do. It is off until a game turns it on
 - `Light::shadow` lets things throw soft shadows (`Shadow`). `Shadow::NONE`, the default, draws none
