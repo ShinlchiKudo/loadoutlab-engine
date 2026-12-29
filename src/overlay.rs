@@ -20,6 +20,10 @@ const PLANNED_SIZE: Vec2 = Vec2::new(1920.0, 1080.0);
 /// How round the corners of a plate are, as a part of the letter size.
 const CORNER: f32 = 0.45;
 
+/// How much more light a color needs to look twice as bright: 2 to the power of this. So a window
+/// that gets brighter in even steps looks like that, too.
+const EYE: f32 = 2.2;
+
 /// Tells the shader that a rectangle shows a picture (see `OverlayVertex::plate`).
 const PICTURE: [f32; 3] = [0.0, 0.0, -1.0];
 
@@ -105,8 +109,10 @@ pub struct Layers<'a> {
     pub plates: &'a [Plate],
     /// Drawn over the plates.
     pub pictures: &'a [Picture],
-    /// Drawn over everything else.
+    /// Drawn over the pictures.
     pub labels: &'a [Label],
+    /// How black the whole window is, over everything else: from 0 to 1.
+    pub blackout: f32,
     /// All textures; the pictures name theirs.
     pub textures: &'a [Texture],
 }
@@ -166,7 +172,8 @@ impl Overlay {
         Some((area.to_units(corner), size / area.scale))
     }
 
-    /// Draws the plates, then the pictures and then the labels over what is already in `view`.
+    /// Draws the plates, then the pictures, the labels and the blackout over what is already in
+    /// `view`.
     pub fn draw(
         &mut self,
         device: &wgpu::Device,
@@ -194,6 +201,9 @@ impl Overlay {
         }
         let first_letter = vertices.len() as u32;
         vertices.extend(letters);
+        if layers.blackout > 0.0 {
+            push_blackout(&mut vertices, area, layers.blackout);
+        }
         if vertices.is_empty() {
             return;
         }
@@ -252,6 +262,21 @@ fn top_left(label: &Label, size: Vec2, area: Area) -> Vec2 {
     };
     // Whole pixels, so the letters stay sharp.
     (area.to_pixels(label.position) - size * Vec2::new(shift, 0.5)).round()
+}
+
+/// Adds a black rectangle over the whole window.
+fn push_blackout(vertices: &mut Vec<OverlayVertex>, area: Area, blackout: f32) {
+    let light = (1.0 - blackout.clamp(0.0, 1.0)).powf(EYE);
+    push_rectangle(
+        vertices,
+        area,
+        Vec2::ZERO,
+        area.window,
+        (Vec2::ZERO, Vec2::ZERO),
+        [[0.0, 0.0, 0.0, 1.0 - light]; 2],
+        // A plate that is much bigger than the window, so its edges can't be seen.
+        [area.window.x, area.window.y, 0.0],
+    );
 }
 
 /// Adds the rectangle of one picture.
@@ -463,6 +488,21 @@ mod tests {
             let corners = Area::new(window.0, window.1).corners();
             assert_eq!(corners, (top_left.into(), bottom_right.into()));
         }
+    }
+
+    #[test]
+    fn the_blackout_covers_the_window_and_ends_completely_black() {
+        let black = |blackout| {
+            let mut vertices = Vec::new();
+            push_blackout(&mut vertices, Area::new(3440, 1440), blackout);
+            let corners = vertices.iter().map(|corner| corner.position);
+            assert!(corners.flatten().all(|place| place.abs() == 1.0));
+            vertices[0].color
+        };
+        assert_eq!(black(1.0), [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(black(5.0), black(1.0));
+        // Half as bright for the eye is only about a fifth of the light.
+        assert!((0.75..0.8).contains(&black(0.5)[3]));
     }
 
     #[test]

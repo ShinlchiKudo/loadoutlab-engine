@@ -12,17 +12,21 @@ use winit::window::Window;
 use crate::font::FontId;
 use crate::label::Label;
 use crate::light::{Light, Shine};
+use crate::loading::Progress;
 use crate::mesh::{Mesh, MeshId, Vertex};
 use crate::object::Object;
 use crate::picture::Picture;
 use crate::plate::Plate;
 use crate::renderer::Renderer;
 use crate::smoothing::{DlssQuality, Smoothing};
+use crate::sound::Speakers;
 use crate::texture::{Texture, TextureId};
+use crate::video::Video;
 use crate::window::{Screen, WindowMode};
 
 /// What a game works with: it loads textures and a font, builds meshes, sets the camera and
 /// fills `objects`, `plates`, `pictures` and `labels`. The engine draws all of them in every frame.
+/// It also plays videos.
 pub struct Engine {
     /// Talks to the graphics card.
     renderer: Renderer,
@@ -40,6 +44,15 @@ pub struct Engine {
     /// All texts on the screen, drawn over the table in this order (the last one on top).
     /// They need a font, see `load_font`.
     pub labels: Vec<Label>,
+    /// How black the whole window is, over everything else: 0 is not at all, 1 is completely. So
+    /// a game can fade in and out; even steps look even. It needs a font, too.
+    pub blackout: f32,
+    /// The way to the loudspeakers.
+    speakers: Speakers,
+    /// The video that plays right now.
+    video: Option<Video>,
+    /// Tells the loading screen how much is done.
+    progress: Progress,
     /// Where the mouse is in the window, in pixels; `None` while it is outside.
     mouse: Option<Vec2>,
     /// True while the left mouse button is down.
@@ -56,10 +69,17 @@ pub struct Engine {
 
 impl Engine {
     /// Opens the graphics card for the window and prepares the white texture.
-    pub(crate) fn new(window: Arc<Window>, display: OwnedDisplayHandle, id: Option<u128>) -> Self {
+    pub(crate) fn new(
+        window: Arc<Window>,
+        display: OwnedDisplayHandle,
+        id: Option<u128>,
+        progress: Progress,
+    ) -> Self {
         let renderer = Renderer::new(window, display, id);
         let white_pixel = RgbaImage::from_pixel(1, 1, Rgba([255, 255, 255, 255]));
         let white = renderer.create_texture("white", white_pixel);
+        // The graphics card is ready.
+        progress.step();
         Self {
             renderer,
             meshes: Vec::new(),
@@ -68,6 +88,10 @@ impl Engine {
             plates: Vec::new(),
             pictures: Vec::new(),
             labels: Vec::new(),
+            blackout: 0.0,
+            speakers: Speakers::new(),
+            video: None,
+            progress,
             mouse: None,
             mouse_held: false,
             screen: None,
@@ -82,8 +106,7 @@ impl Engine {
         let path = path.as_ref();
         let image = image::open(path)?.to_rgba8();
         let texture = self.renderer.create_texture(&path.to_string_lossy(), image);
-        self.textures.push(texture);
-        Ok(TextureId(self.textures.len() - 1))
+        Ok(self.keep(texture))
     }
 
     /// Loads an image file (PNG) that repeats beyond its edges, like cloth or wood: a corner at
@@ -92,8 +115,7 @@ impl Engine {
         let path = path.as_ref();
         let image = image::open(path)?.to_rgba8();
         let texture = self.renderer.create_tiles(&path.to_string_lossy(), image);
-        self.textures.push(texture);
-        Ok(TextureId(self.textures.len() - 1))
+        Ok(self.keep(texture))
     }
 
     /// Loads a transparent print to blend over a solid surface.
@@ -110,8 +132,7 @@ impl Engine {
         let aspect = image.width() as f32 / image.height() as f32;
         let mut texture = self.renderer.create_texture(text, image);
         texture.blend = true;
-        self.textures.push(texture);
-        Some((TextureId(self.textures.len() - 1), aspect))
+        Some((self.keep(texture), aspect))
     }
 
     /// Loads a font (TTF or OTF) for labels. Labels use the first one unless they name another,
@@ -198,7 +219,13 @@ impl Engine {
     pub fn solid_texture(&mut self, [r, g, b]: [u8; 3]) -> TextureId {
         let pixel = RgbaImage::from_pixel(1, 1, Rgba([r, g, b, 255]));
         let texture = self.renderer.create_texture("solid color", pixel);
+        self.keep(texture)
+    }
+
+    /// Keeps a finished texture and gives it its number.
+    fn keep(&mut self, texture: Texture) -> TextureId {
         self.textures.push(texture);
+        self.progress.step();
         TextureId(self.textures.len() - 1)
     }
 
@@ -254,6 +281,35 @@ impl Engine {
     /// `Game::clicked` tells when it starts.
     pub fn mouse_held(&self) -> bool {
         self.mouse_held
+    }
+
+    /// Plays a video with its sound: a WebM file with VP9 and Opus. It covers the table as big as it
+    /// fits into the window, with black around it; plates, pictures and labels lie over it. Another
+    /// video that still plays ends. All of the file is kept in memory, so it is meant for short ones.
+    /// It starts with the next frame, also when the game opens it in `Game::start`.
+    pub fn play_video(&mut self, path: impl AsRef<Path>) -> io::Result<()> {
+        self.stop_video();
+        self.video = Some(Video::play(path.as_ref())?);
+        self.renderer.start_video();
+        Ok(())
+    }
+
+    /// True while a video plays. At its end the table can be seen again by itself.
+    pub fn video_plays(&self) -> bool {
+        self.video.is_some()
+    }
+
+    /// Ends the video early, for example because the player doesn't want to see it.
+    pub fn stop_video(&mut self) {
+        if let Some(video) = self.video.take() {
+            video.stop();
+            self.renderer.end_video();
+        }
+    }
+
+    /// How loud everything is, from 0 (silent) to 1. It is 1 until a game changes it.
+    pub fn set_volume(&mut self, volume: f32) {
+        self.speakers.set_volume(volume);
     }
 
     /// Changes the window: another size, fullscreen, or another resolution there.
@@ -337,6 +393,20 @@ impl Engine {
         self.window_mode.take()
     }
 
+    /// Lets time pass for the video.
+    pub(crate) fn advance(&mut self, seconds: f32) {
+        let Some(video) = &mut self.video else {
+            return;
+        };
+        if let Some(frame) = video.update(seconds, &mut self.speakers) {
+            self.renderer.show_video(&frame);
+        }
+        if video.is_over() {
+            self.video = None;
+            self.renderer.end_video();
+        }
+    }
+
     /// Follows a new window size.
     pub(crate) fn resize(&mut self, width: u32, height: u32) {
         self.renderer.resize(width, height);
@@ -344,11 +414,17 @@ impl Engine {
 
     /// Draws one frame with all objects, plates, pictures and labels.
     pub(crate) fn render(&mut self) {
+        // Behind a video nobody sees the table.
+        let objects: &[Object] = match self.video {
+            Some(_) => &[],
+            None => &self.objects,
+        };
         self.renderer.render(
             &self.meshes,
             &self.textures,
-            &self.objects,
+            objects,
             (&self.plates, &self.pictures, &self.labels),
+            self.blackout,
         );
     }
 

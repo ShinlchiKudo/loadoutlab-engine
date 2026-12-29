@@ -7,7 +7,9 @@
 use std::io;
 use std::path::Path;
 
-use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
+// The concurrent kind may go to another thread, and that is where a game loads.
+use fluent_bundle::concurrent::FluentBundle;
+use fluent_bundle::{FluentArgs, FluentResource};
 use unic_langid::LanguageIdentifier;
 
 /// A value for a message: a number or a text, for example `100.into()` or `"Flo".into()`.
@@ -32,7 +34,7 @@ impl Texts {
         let resource = FluentResource::try_new(std::fs::read_to_string(path)?)
             .map_err(|(_, errors)| invalid(format!("mistakes in the file: {errors:?}")))?;
         // Fluent needs the language for its plural rules (1 round, 2 rounds).
-        let mut bundle = FluentBundle::new(vec![language]);
+        let mut bundle = FluentBundle::new_concurrent(vec![language]);
         // Fluent would put invisible marks around every value, for languages written from
         // right to left. The font has no letters for them.
         bundle.set_use_isolating(false);

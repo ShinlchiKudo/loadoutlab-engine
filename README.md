@@ -31,6 +31,7 @@ Works today:
 - Light: one lamp over the table, soft shadows, and surfaces that shine like gold or stay matte like cloth
 - Edge smoothing (MSAA 2×, 4× or 8×, as far as the graphics card can do it, or TAA; on NVIDIA RTX cards also DLAA and DLSS, see below), which a game can change while it runs
 - Screen picking on horizontal planes so each game can test its own shapes
+- A loading screen: a small window with a picture and a bar while a game loads in the background
 - A window with a chosen size, or fullscreen with a chosen resolution, which a game can change while it runs
 - VSync on or off, and a limit for the frame rate
 - A settings file (TOML), and the language of the player's computer
@@ -38,17 +39,19 @@ Works today:
 - Texts from language files (Fluent), so a game can be translated
 - Keyboard input that follows the keyboard layout, including the arrow keys
 - The mouse: where it is, left clicks, whether the button is held, and which label or plate lies under it, so they can be buttons or sliders
+- Videos with sound (WebM with VP9 and Opus) over the whole window, for example an intro, and the volume of everything
+- Fading the whole window to black and back
 - Movement: things move and turn over time, softly starting and stopping, on a straight line or in an arc, one movement after the other
 
 Still to come:
 
 - Models loaded from files (glTF)
 
-Later: animated characters, sound and music, controller support and Steam features.
+Later: animated characters, single sounds and music, controller support and Steam features.
 
 ## Building
 
-You need Rust (stable, edition 2024) and a current graphics driver (on Linux with Vulkan support).
+You need Rust (stable, edition 2024) and a current graphics driver (on Linux with Vulkan support). On Linux the sound also needs the files of ALSA for building: `sudo apt install libasound2-dev pkg-config` on Ubuntu and Debian, `alsa-lib-devel` on Fedora, `alsa-lib` on Arch.
 
 ```sh
 cargo build
@@ -81,6 +84,11 @@ Unless you explicitly state otherwise, any contribution intentionally submitted 
 
 ### Unreleased
 
+- `Game::loading_screen` shows a small window with a picture and a bar while the game loads (`LoadingScreen`, `Bar`). It has a default, no loading screen. The big window only opens once the first frame is drawn
+- `Game::start` runs in a thread now. So everything in a game has to be `Send`, and `Game` asks for that
+- `Engine::play_video` plays a short WebM file (VP9 and Opus) with its sound over the whole window, `Engine::video_plays` tells whether it is still on, and `Engine::stop_video` ends it early. Building on Linux needs the files of ALSA now, see Building
+- `Engine::set_volume` says how loud everything is
+- `Engine::blackout` makes the whole window black, partly or completely, so a game can fade in and out
 - `Smoothing::Dlaa` and `Smoothing::Dlss` smooth the edges with NVIDIA's network, only with the feature `dlss`. `Engine::set_dlss_quality` says how small DLSS draws the 3D picture (`DlssQuality`), and `Game::id` is the number NVIDIA wants for every game. It has a default, so other games don't change
 - `Smoothing::Taa` smooths the edges with the frames before (TAA). For that the engine has to find moving things again: `Object::thing` names the thing an object belongs to (`Thing`, for example `("card", 17)`). Existing `Object` literals need `thing: None`
 - `Engine::set_smoothing` smooths the edges of everything at the table (`Smoothing`: off, or MSAA with 2, 4 or 8 samples per pixel), and `Engine::smoothings` tells which kinds the graphics card can do. It is off until a game turns it on

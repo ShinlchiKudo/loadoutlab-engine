@@ -15,6 +15,7 @@ mod font;
 mod input;
 mod label;
 mod light;
+mod loading;
 mod mesh;
 mod motion;
 mod object;
@@ -22,24 +23,30 @@ mod overlay;
 mod pace;
 mod picture;
 mod plate;
+mod projector;
 mod renderer;
 mod scene;
 mod settings;
 mod shadow;
 mod smoothing;
+mod sound;
 mod taa;
 mod texts;
 mod texture;
+mod video;
+mod webm;
 mod window;
 
+use std::panic;
 use std::sync::Arc;
-use std::time::Instant;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use glam::Vec2;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle};
 use winit::window::{Window, WindowAttributes, WindowId};
 
 pub use engine::Engine;
@@ -47,6 +54,7 @@ pub use font::FontId;
 pub use input::Key;
 pub use label::{Anchor, Label};
 pub use light::{Light, Shadow, Shine};
+pub use loading::{Bar, LoadingScreen};
 pub use mesh::{MeshId, Vertex};
 pub use motion::{Move, Mover, Pose, ease_in_out};
 pub use object::{Object, Thing};
@@ -58,6 +66,7 @@ pub use texts::{TextValue, Texts};
 pub use texture::TextureId;
 pub use window::{Screen, WindowMode};
 
+use loading::{Progress, Splash};
 use pace::Pace;
 
 /// The math library of the engine (vectors and matrices). Games use it through the engine,
@@ -68,9 +77,12 @@ pub use glam;
 /// the computer slept) the game goes on from where it was instead of jumping ahead.
 const LONGEST_FRAME: f32 = 0.1;
 
-/// A game on the engine. The engine creates it once the window is open and tells it what
-/// the player does.
-pub trait Game {
+/// How long the bar of the loading screen waits until it moves on: about 60 times per second.
+const LOADING_PAUSE: Duration = Duration::from_millis(16);
+
+/// A game on the engine. The engine creates it once the graphics card is open and tells it what
+/// the player does. It is created in a thread, so everything in it has to be `Send`.
+pub trait Game: Send + Sized + 'static {
     /// How the window opens. Called once, before there is an engine; a game with settings
     /// reads them here. Later `engine.set_window` changes it.
     fn window() -> WindowMode {
@@ -80,6 +92,12 @@ pub trait Game {
     /// A number that only this game has, made up once and never changed. NVIDIA wants it for DLAA
     /// and DLSS; a game without one doesn't get them.
     fn id() -> Option<u128> {
+        None
+    }
+
+    /// A small window that is shown while the game loads. Without one the player sees nothing until
+    /// the first frame is ready.
+    fn loading_screen() -> Option<LoadingScreen> {
         None
     }
 
@@ -105,6 +123,9 @@ pub fn run<G: Game>(title: &str) {
     let mut app = App::<G> {
         title: title.to_string(),
         window: None,
+        loading: None,
+        splash: None,
+        closed: false,
         engine: None,
         game: None,
         last_frame: Instant::now(),
@@ -125,13 +146,36 @@ fn attributes(title: &str, mode: WindowMode) -> WindowAttributes {
     }
 }
 
+/// Starts a thread that opens the graphics card for the window and then starts the game.
+fn load<G: Game>(
+    window: Arc<Window>,
+    display: OwnedDisplayHandle,
+    mode: WindowMode,
+    progress: Progress,
+) -> JoinHandle<(Engine, G)> {
+    thread::spawn(move || {
+        let screen = window::screen(&window);
+        let mut engine = Engine::new(window, display, G::id(), progress);
+        engine.set_resolution(mode.resolution());
+        engine.set_screen(screen);
+        let game = G::start(&mut engine);
+        (engine, game)
+    })
+}
+
 /// The state of the engine. It holds the window, the engine and the game once they exist.
 struct App<G> {
     /// The window's title.
     title: String,
     /// The game window; `None` until winit tells us the app is ready.
     window: Option<Arc<Window>>,
-    /// Draws into the window; created together with the window.
+    /// The thread that opens the graphics card and starts the game, until it is done.
+    loading: Option<JoinHandle<(Engine, G)>>,
+    /// The loading screen, until the game is there.
+    splash: Option<Splash>,
+    /// True when the player closed the loading screen.
+    closed: bool,
+    /// Draws into the window; `None` while the game loads.
     engine: Option<Engine>,
     /// The game; created right after the engine.
     game: Option<G>,
@@ -143,35 +187,117 @@ struct App<G> {
     next_frame: Option<Instant>,
 }
 
-impl<G: Game> ApplicationHandler for App<G> {
-    /// Called by winit when the app is ready to run. Creates the window, the engine and the
-    /// game the first time.
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_none() {
-            let mode = G::window();
-            let attributes = attributes(&self.title, mode);
-            // Arc: the window is shared by the app and the renderer.
-            let window = Arc::new(
-                event_loop
-                    .create_window(attributes)
-                    .expect("could not create the window"),
-            );
-            let mut engine =
-                Engine::new(window.clone(), event_loop.owned_display_handle(), G::id());
-            engine.set_resolution(mode.resolution());
-            engine.set_screen(window::screen(&window));
-            self.game = Some(G::start(&mut engine));
-            self.engine = Some(engine);
-            // Loading took a while; the first frame starts counting now.
-            self.last_frame = Instant::now();
-            // Ask for the first frame; every frame then asks for the next one.
-            window.request_redraw();
-            self.window = Some(window);
+impl<G: Game> App<G> {
+    /// The game is loaded: draws the first frame, and then the big window takes over from the
+    /// loading screen.
+    fn begin(&mut self, event_loop: &ActiveEventLoop, loading: JoinHandle<(Engine, G)>) {
+        // A crash in the thread has been reported there. It ends the program here, too.
+        let loaded = loading.join();
+        let (mut engine, game) = loaded.unwrap_or_else(|crash| panic::resume_unwind(crash));
+        if self.closed {
+            event_loop.exit();
+            return;
+        }
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        if let Some(splash) = &mut self.splash {
+            splash.finish();
+        }
+        // Nobody listened to the window while the game was loading.
+        let size = window.inner_size();
+        engine.resize(size.width, size.height);
+        engine.set_screen(window::screen(&window));
+        self.engine = Some(engine);
+        self.game = Some(game);
+        event_loop.set_control_flow(ControlFlow::Wait);
+        // Loading took a while; the first frame starts counting now.
+        self.last_frame = Instant::now();
+        // The window was hidden until now, because Windows shows an empty one in white.
+        self.frame(event_loop);
+        window.set_visible(true);
+        window.focus_window();
+        self.splash = None;
+        window.request_redraw();
+    }
+
+    /// One frame: lets the game move on, draws it, and then asks for the next frame or plans it
+    /// (the frame loop).
+    fn frame(&mut self, event_loop: &ActiveEventLoop) {
+        let (Some(engine), Some(game)) = (&mut self.engine, &mut self.game) else {
+            return;
+        };
+        let seconds = self.last_frame.elapsed().as_secs_f32().min(LONGEST_FRAME);
+        self.last_frame = Instant::now();
+        engine.advance(seconds);
+        game.update(seconds, engine);
+        engine.render();
+        self.next_frame = self.pace.next(Instant::now(), engine.frame_rate());
+        match (self.next_frame, &self.window) {
+            // Sleep until then; `about_to_wait` asks for the frame.
+            (Some(time), _) => event_loop.set_control_flow(ControlFlow::WaitUntil(time)),
+            (None, Some(window)) => window.request_redraw(),
+            (None, None) => {}
         }
     }
 
+    /// Something happened to the loading screen.
+    fn splash_event(&mut self, event: WindowEvent) {
+        match event {
+            // The player doesn't want to play after all. The thread can't be stopped halfway, so
+            // the program ends as soon as it is done.
+            WindowEvent::CloseRequested => {
+                self.closed = true;
+                self.splash = None;
+            }
+            // It came out from behind another window, or it got another size.
+            WindowEvent::RedrawRequested | WindowEvent::Resized(_) => {
+                if let Some(splash) = &mut self.splash {
+                    splash.draw();
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+impl<G: Game> ApplicationHandler for App<G> {
+    /// Called by winit when the app is ready to run. Creates the window the first time and starts to
+    /// load the game.
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let mode = G::window();
+        // Nobody sees the window until the first frame is drawn (see `begin`).
+        let attributes = attributes(&self.title, mode).with_visible(false);
+        // Arc: the window is shared by the app and the renderer.
+        let window = Arc::new(
+            event_loop
+                .create_window(attributes)
+                .expect("could not create the window"),
+        );
+        let progress = Progress::default();
+        let display = event_loop.owned_display_handle();
+        self.loading = Some(load(window.clone(), display, mode, progress.clone()));
+        self.splash = G::loading_screen().and_then(|screen| {
+            let attributes = Window::default_attributes().with_title(&self.title);
+            let monitor = window.current_monitor();
+            let monitor = monitor.or_else(|| event_loop.available_monitors().next());
+            Splash::open(event_loop, attributes, monitor, screen, progress)
+        });
+        self.window = Some(window);
+    }
+
     /// Called by winit whenever something happens to the window.
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.splash.as_ref().is_some_and(|splash| splash.has(id)) {
+            self.splash_event(event);
+            return;
+        }
+        if matches!(event, WindowEvent::RedrawRequested) {
+            self.frame(event_loop);
+        }
         let (Some(engine), Some(game)) = (&mut self.engine, &mut self.game) else {
             return;
         };
@@ -223,21 +349,6 @@ impl<G: Game> ApplicationHandler for App<G> {
                 button: MouseButton::Left,
                 ..
             } => engine.set_mouse_held(false),
-            // Time for a new frame: let the game move on, draw it, then ask for the next one
-            // or plan it (the frame loop).
-            WindowEvent::RedrawRequested => {
-                let seconds = self.last_frame.elapsed().as_secs_f32().min(LONGEST_FRAME);
-                self.last_frame = Instant::now();
-                game.update(seconds, engine);
-                engine.render();
-                self.next_frame = self.pace.next(Instant::now(), engine.frame_rate());
-                match (self.next_frame, &self.window) {
-                    // Sleep until then; `about_to_wait` asks for the frame.
-                    (Some(time), _) => event_loop.set_control_flow(ControlFlow::WaitUntil(time)),
-                    (None, Some(window)) => window.request_redraw(),
-                    (None, None) => {}
-                }
-            }
             // All other events are ignored for now.
             _ => {}
         }
@@ -257,6 +368,16 @@ impl<G: Game> ApplicationHandler for App<G> {
     /// Called by winit whenever all events are handled, also when the time of a planned frame
     /// has come: then it asks for that frame.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // While the game loads, only the bar moves.
+        if let Some(loading) = self.loading.take_if(|loading| loading.is_finished()) {
+            self.begin(event_loop, loading);
+        } else if self.loading.is_some() {
+            if let Some(splash) = &mut self.splash {
+                splash.update();
+            }
+            let next = Instant::now() + LOADING_PAUSE;
+            event_loop.set_control_flow(ControlFlow::WaitUntil(next));
+        }
         if self.next_frame.is_some_and(|time| time <= Instant::now()) {
             self.next_frame = None;
             event_loop.set_control_flow(ControlFlow::Wait);

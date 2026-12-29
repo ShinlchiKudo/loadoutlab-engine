@@ -19,11 +19,14 @@ use crate::object::Object;
 use crate::overlay::{Area, Layers, Overlay};
 use crate::picture::Picture;
 use crate::plate::Plate;
+use crate::projector::Projector;
 use crate::scene::{self, Scene};
 use crate::shadow::ShadowMap;
 use crate::smoothing::{self, DlssQuality, Smoothing};
 use crate::taa::{self, Fresh, Taa};
 use crate::texture::{self, Texture};
+use crate::video::VideoFrame;
+use crate::window::Canvas;
 
 /// The pixel format of the depth buffer: one 32-bit float per pixel.
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -85,7 +88,7 @@ impl Card {
             &wgpu::DeviceDescriptor,
         ) -> Option<(wgpu::Device, wgpu::Queue)>,
     ) -> Option<Self> {
-        let surface = instance.create_surface(window.clone()).ok()?;
+        let surface = instance.create_surface(Canvas(window.clone())).ok()?;
         // wgpu's setup functions are async; block_on simply waits for the answer.
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             compatible_surface: Some(&surface),
@@ -194,6 +197,9 @@ pub struct Renderer {
 
     /// Draws the labels over the finished 3D picture.
     overlay: Overlay,
+
+    /// Shows a video instead of the 3D picture; only there while one plays.
+    projector: Option<Projector>,
 }
 
 impl Renderer {
@@ -284,6 +290,7 @@ impl Renderer {
             pipeline,
             text_pipeline,
             overlay,
+            projector: None,
         }
     }
 
@@ -384,6 +391,23 @@ impl Renderer {
         if let Some(fresh) = &mut self.fresh {
             fresh.changed();
         }
+    }
+
+    /// Covers the table with a black window for a video.
+    pub fn start_video(&mut self) {
+        self.projector = Some(Projector::new(&self.device, self.config.format));
+    }
+
+    /// Shows this picture of the video from now on.
+    pub fn show_video(&mut self, frame: &VideoFrame) {
+        if let Some(projector) = &mut self.projector {
+            projector.show(&self.device, &self.queue, frame);
+        }
+    }
+
+    /// The table can be seen again.
+    pub fn end_video(&mut self) {
+        self.projector = None;
     }
 
     /// Adapts the surface to a new window size.
@@ -527,13 +551,15 @@ impl Renderer {
     }
 
     /// Draws one frame: fills the window with the room's color, draws every object and then
-    /// the plates, the pictures and the labels over it.
+    /// the plates, the pictures and the labels over it. A video covers the objects, and `blackout`
+    /// says how black everything is.
     pub fn render(
         &mut self,
         meshes: &[Mesh],
         textures: &[Texture],
         objects: &[Object],
         (plates, pictures, labels): (&[Plate], &[Picture], &[Label]),
+        blackout: f32,
     ) {
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
@@ -676,6 +702,10 @@ impl Renderer {
             commands.extend(mix);
             dlss.show(&mut encoder, &self.stretch, &view);
         }
+        if let Some(projector) = &self.projector {
+            let window = (self.config.width, self.config.height);
+            projector.draw(&mut encoder, &view, window);
+        }
         // Plates, pictures and labels come last, in a render pass of their own without a depth buffer.
         let area = self.area();
         self.overlay.draw(
@@ -687,6 +717,7 @@ impl Renderer {
                 plates,
                 pictures,
                 labels,
+                blackout,
                 textures,
             },
             area,

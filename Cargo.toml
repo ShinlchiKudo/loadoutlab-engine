@@ -19,10 +19,17 @@ fluent-bundle = "0.16.0"
 fontdue = "0.9.5"
 glam = { version = "0.34.3", features = ["bytemuck"] }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
+kira = { version = "0.12.6", default-features = false, features = ["cpal"] }
+# matroska-demuxer, opus-pure and vp9dec unpack videos. They are young, so a new version is only
+# taken after a look at it.
+matroska-demuxer = "=0.8.3"
+opus-pure = "=0.2.7"
 pollster = "1.0.3"
+softbuffer = { version = "0.4.8", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
 sys-locale = "0.3.2"
 toml = "1.2.3"
 unic-langid = "0.9.6"
 uuid = { version = "1", optional = true }
+vp9dec = "=0.2.0"
 wgpu = "31"
 winit = "0.30"

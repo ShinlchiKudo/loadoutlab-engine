@@ -1,6 +1,11 @@
 //! The window: in which mode it is, and how it changes while the game runs.
 
+use std::sync::Arc;
+
 use winit::dpi::{LogicalSize, PhysicalPosition};
+use winit::raw_window_handle::{
+    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
+};
 use winit::window::{Fullscreen, Window};
 
 /// How the game is shown on the screen.
@@ -73,6 +78,30 @@ pub(crate) fn set_mode(window: &Window, mode: WindowMode) {
             corner.x + (whole.width - size.width).max(0) / 2,
             corner.y + (whole.height - size.height).max(0) / 2,
         ));
+    }
+}
+
+/// The window as the graphics card needs it. The card is opened in a thread, and on Windows winit
+/// gives a window only to the thread it was made in, unless somebody asks for it like this.
+pub(crate) struct Canvas(pub(crate) Arc<Window>);
+
+impl HasWindowHandle for Canvas {
+    #[cfg(windows)]
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        use winit::platform::windows::WindowExtWindows;
+        // SAFETY: wgpu only draws into the window. Windows allows that from every thread.
+        unsafe { self.0.window_handle_any_thread() }
+    }
+
+    #[cfg(not(windows))]
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        self.0.window_handle()
+    }
+}
+
+impl HasDisplayHandle for Canvas {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        self.0.display_handle()
     }
 }
 
