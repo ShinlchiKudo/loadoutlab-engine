@@ -44,7 +44,7 @@ impl Camera {
         self.target = target;
     }
 
-    /// Wehre the eye is.
+    /// Where the eye is.
     pub fn eye(&self) -> Vec3 {
         self.eye
     }

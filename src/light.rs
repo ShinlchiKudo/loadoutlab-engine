@@ -72,7 +72,7 @@ impl Shine {
         metal: 0.0,
     };
 
-    /// The same for the shader, wich reads packs of four numbers.
+    /// The same for the shader, which reads packs of four numbers.
     pub(crate) fn pack(self) -> [f32; 4] {
         [self.strength, self.focus, self.metal, 0.0]
     }

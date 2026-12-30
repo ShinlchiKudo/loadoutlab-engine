@@ -51,10 +51,12 @@ impl Pose {
 }
 
 /// One movement: to a pose, in a number of seconds.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Move {
     /// Where the thing is at the end.
     pub to: Pose,
+    /// The poses it passes on its way there without slowing down; without any, the way is straight.
+    pub way: Vec<Pose>,
     /// How long it takes, in seconds.
     pub seconds: f32,
     /// How much higher the thing is in the middle of the way, in meters: the way becomes an
@@ -67,9 +69,42 @@ impl Move {
     pub fn to(to: Pose, seconds: f32) -> Move {
         Move {
             to,
+            way: Vec::new(),
             seconds,
             lift: 0.0,
         }
+    }
+
+    /// The same movement, but not on a straight line: the thing passes these poses on its way and
+    /// doesn't slow down there. Many poses close together make a curve.
+    pub fn through(self, way: Vec<Pose>) -> Move {
+        Move { way, ..self }
+    }
+
+    /// Where a thing that started at `from` is after this part of the way: 0 is the start, 1 the end.
+    fn pose(&self, from: Pose, part: f32) -> Pose {
+        if self.way.is_empty() {                        // Turning over on the spot has no length, so only the straight way can do it.
+            return Pose::between(from, self.to, part);
+        }
+        let stops = || self.way.iter().chain([&self.to]);
+        let mut here = from;
+        let mut length = 0.0;
+        for stop in stops() {
+            length += here.position.distance(stop.position);
+            here = *stop;
+        }
+        // Now the same way again, until this much of it is done.
+        let mut left = part * length;
+        let mut here = from;
+        for stop in stops() {
+            let step = here.position.distance(stop.position);
+            if left < step {
+                return Pose::between(here, *stop, left / step);
+            }
+            left -= step;
+            here = *stop;
+        }
+        self.to
     }
 
     /// The same movement, `lift` meters higher in the middle.
@@ -147,7 +182,7 @@ impl Mover {
             1.0
         };
         let eased = ease_in_out(part);
-        let mut pose = Pose::between(self.from, current.to, eased);
+        let mut pose = current.pose(self.from, eased);
         // The arc follows the eased way, so it is highest exactly halfway.
         pose.position.y += current.lift * (PI * eased).sin();
         pose
@@ -228,6 +263,26 @@ mod tests {
         assert!((mover.pose().position.y - 0.1).abs() < 1e-6);
         mover.update(0.5);
         assert_eq!(mover.pose().position.y, 0.0);
+    }
+
+    #[test]
+    fn a_way_through_other_poses_is_followed_without_stopping() {
+        // One meter to the right, then three towards the player.
+        let corner = at(1.0);
+        let end = Pose::at(Vec3::new(1.0, 0.0, 3.0)).turned(Quat::from_rotation_y(PI / 2.0));
+        let mut mover = Mover::new(at(0.0));
+        mover.push(Move::to(end, 1.0).through(vec![corner]));
+        // Half the time is half of all four meters, so the corner is behind it already.
+        mover.update(0.5);
+        let half = mover.pose();
+        assert!(half.position.distance(Vec3::new(1.0, 0.0, 1.0)) < 1e-6);
+        assert!(half.rotation.angle_between(corner.rotation) < PI / 4.0);
+        mover.update(0.5);
+        assert_eq!(mover.pose(), end);
+        // The same pose twice has no length and does no harm.
+        mover.push(Move::to(end, 1.0).through(vec![end]));
+        mover.update(0.5);
+        assert_eq!(mover.pose(), end);
     }
 
     #[test]

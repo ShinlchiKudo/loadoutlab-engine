@@ -9,10 +9,18 @@ use crate::light::Shine;
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct TextureId(pub(crate) usize);
 
+/// How things with a texture are drawn, in this order.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Layer {
+    Solid,  // Hides everything behind it.
+    Print,  // Letters and pictures on something solid. Their soft edges mix with what is below.
+    Glass,  // What is behind it shines through, but the lamp still mirrors in it.
+}
+
 /// An image on the graphics card, ready for the shader.
 pub struct Texture {
-    /// Text needs the coverage of each glyph edge, even below half opacity.
-    pub(crate) blend: bool,
+    /// How it is drawn: solid, as a print or as glass.
+    pub(crate) layer: Layer,
     ///How the lamp mirrors in it.
     pub(crate) shine: Shine,
     /// The image and how to read it, plugged in the way the shader expects (`@group(1)`).
@@ -101,7 +109,7 @@ impl Texture {
         });
         Self {
             bind_group,
-            blend: false,
+            layer: Layer::Solid,
             shine: Shine::MATTE,
         }
     }

@@ -125,3 +125,14 @@ fn fs_text(in: VertexOutput) -> @location(0) vec4<f32> {
     let base = texel.rgb * in.color;
     return vec4<f32>(lit(base, in.place, in.normal, object.shine), texel.a);
 }
+
+// Glass: what is behind it shines through, but the lamp mirrors in it like in anything else.
+@fragment
+fn fs_glass(in: VertexOutput) -> @location(0) vec4<f32> {
+    let texel = textureSample(object_texture, object_sampler, in.uv);
+    let to_eye = normalize(frame.eye.xyz - in.place);
+    let slant = 1.0 - abs(dot(normalize(in.normal), to_eye));
+    let cover = mix(texel.a, 1.0, 0.6 * pow(slant, 4.0));
+    let color = lit(texel.rgb * in.color * cover, in.place, in.normal, object.shine);
+    return vec4<f32>(color, cover);
+}

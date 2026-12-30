@@ -24,7 +24,7 @@ use crate::scene::{self, Scene};
 use crate::shadow::ShadowMap;
 use crate::smoothing::{self, DlssQuality, Smoothing};
 use crate::taa::{self, Fresh, Taa};
-use crate::texture::{self, Texture};
+use crate::texture::{self, Layer, Texture};
 use crate::video::VideoFrame;
 use crate::window::Canvas;
 
@@ -191,9 +191,9 @@ pub struct Renderer {
     shader: wgpu::ShaderModule,
     mesh_layout: wgpu::PipelineLayout,
 
-    /// The recipe for drawing meshes: which shader, which corner layout, which output format.
-    pipeline: wgpu::RenderPipeline,
-    text_pipeline: wgpu::RenderPipeline,
+    /// The recipes for drawing meshes, one for every layer: which shader, which corner layout,
+    /// which output format.
+    pipelines: Vec<(Layer, wgpu::RenderPipeline)>,
 
     /// Draws the labels over the finished 3D picture.
     overlay: Overlay,
@@ -254,7 +254,7 @@ impl Renderer {
         );
         let layouts = [&camera_layout, &texture_layout, shadows.layout()];
         let mesh_layout = create_mesh_layout(&device, layouts);
-        let (pipeline, text_pipeline) =
+        let pipelines =
             create_mesh_pipelines(&device, config.format, &shader, &mesh_layout, smoothing);
         let overlay = Overlay::new(&device, config.format, &texture_layout);
         let stretch = scene::create_pipeline(&device, config.format, &texture_layout);
@@ -287,8 +287,7 @@ impl Renderer {
             tile_sampler,
             shader,
             mesh_layout,
-            pipeline,
-            text_pipeline,
+            pipelines,
             overlay,
             projector: None,
         }
@@ -453,7 +452,7 @@ impl Renderer {
         let smoothing = smoothing.among(&self.smoothings);
         if self.smoothing != smoothing {
             self.smoothing = smoothing;
-            (self.pipeline, self.text_pipeline) = create_mesh_pipelines(
+            self.pipelines = create_mesh_pipelines(
                 &self.device,
                 self.config.format,
                 &self.shader,
@@ -601,12 +600,13 @@ impl Renderer {
             pass.set_immediates(0, bytemuck::bytes_of(&data));
             meshes[object.mesh.0].draw(pass);
         };
-        // First the lamp looks at the table. Letters and prints are too flat for a shadow.
+        // First the lamp looks at the table. Letters and prints are too flat for a shadow, and glass
+        // lets the light through.
         if self.light.shadow.strength > 0.0 {
             let mut pass = self.shadows.begin(&mut encoder);
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
             for (object, before) in objects() {
-                if !textures[object.texture.0].blend {
+                if textures[object.texture.0].layer == Layer::Solid {
                     draw(&mut pass, object, before);
                 }
             }
@@ -674,11 +674,11 @@ impl Renderer {
             });
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
             pass.set_bind_group(2, self.shadows.bind_group(), &[]);
-            // Blend letters only after the surface behind them has written its depth.
-            for (blend, pipeline) in [(false, &self.pipeline), (true, &self.text_pipeline)] {
+            // Letters and glass mix with what is behind them, so that has to be there first.
+            for (layer, pipeline) in &self.pipelines {
                 pass.set_pipeline(pipeline);
                 for (object, before) in objects() {
-                    if textures[object.texture.0].blend == blend {
+                    if textures[object.texture.0].layer == *layer {
                         draw(&mut pass, object, before);
                     }
                 }
@@ -751,14 +751,14 @@ fn create_mesh_layout(
     })
 }
 
-/// Solid surfaces and text share the same vertex format and camera.
+/// The recipes for all layers, in the order they are drawn. They share the corners and the camera.
 fn create_mesh_pipelines(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     shader: &wgpu::ShaderModule,
     layout: &wgpu::PipelineLayout,
     smoothing: Smoothing,
-) -> (wgpu::RenderPipeline, wgpu::RenderPipeline) {
+) -> Vec<(Layer, wgpu::RenderPipeline)> {
     let samples = smoothing.samples();
     let build = |entry: &str, blend: wgpu::BlendState, write_depth: bool| {
         let mut targets = vec![Some(wgpu::ColorTargetState {
@@ -827,10 +827,14 @@ fn create_mesh_pipelines(
         Smoothing::Msaa2 | Smoothing::Msaa4 | Smoothing::Msaa8 => "fs_smooth",
         Smoothing::Taa | Smoothing::Dlaa | Smoothing::Dlss => "fs_moving",
     };
-    (
-        build(solid, wgpu::BlendState::REPLACE, true),
-        build("fs_text", wgpu::BlendState::ALPHA_BLENDING, false),
-    )
+    let print = build("fs_text", wgpu::BlendState::ALPHA_BLENDING, false);
+    // `fs_glass` has already weakened the color of the glass itself, only not what mirrors in it.
+    let glass = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
+    vec![
+        (Layer::Solid, build(solid, wgpu::BlendState::REPLACE, true)),
+        (Layer::Print, print),
+        (Layer::Glass, build("fs_glass", glass, false)),
+    ]
 }
 
 /// Puts the camera and the light on the graphics card and describes how the shader reads them.

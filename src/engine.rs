@@ -20,7 +20,7 @@ use crate::plate::Plate;
 use crate::renderer::Renderer;
 use crate::smoothing::{DlssQuality, Smoothing};
 use crate::sound::Speakers;
-use crate::texture::{Texture, TextureId};
+use crate::texture::{Layer, Texture, TextureId};
 use crate::video::Video;
 use crate::window::{Screen, WindowMode};
 
@@ -34,7 +34,7 @@ pub struct Engine {
     meshes: Vec<Mesh>,
     /// All textures; a `TextureId` is a place in this list. Number 0 is plain white.
     textures: Vec<Texture>,
-    /// Solid surfaces draw first. Text textures blend over them in list order.
+    /// Solid surfaces draw first, then prints blend over them, then glass; each in list order.
     pub objects: Vec<Object>,
     /// Colored rectangles on the screen, drawn over the table and under all labels, in this
     /// order (the last one on top).
@@ -121,7 +121,7 @@ impl Engine {
     /// Loads a transparent print to blend over a solid surface.
     pub fn load_decal(&mut self, path: impl AsRef<Path>) -> Result<TextureId, image::ImageError> {
         let id = self.load_texture(path)?;
-        self.textures[id.0].blend = true;
+        self.textures[id.0].layer = Layer::Print;
         Ok(id)
     }
 
@@ -131,7 +131,7 @@ impl Engine {
         let image = self.renderer.text_image(text, color)?;
         let aspect = image.width() as f32 / image.height() as f32;
         let mut texture = self.renderer.create_texture(text, image);
-        texture.blend = true;
+        texture.layer = Layer::Print;
         Some((self.keep(texture), aspect))
     }
 
@@ -219,6 +219,16 @@ impl Engine {
     pub fn solid_texture(&mut self, [r, g, b]: [u8; 3]) -> TextureId {
         let pixel = RgbaImage::from_pixel(1, 1, Rgba([r, g, b, 255]));
         let texture = self.renderer.create_texture("solid color", pixel);
+        self.keep(texture)
+    }
+
+    /// Creates glass in a single color from sRGB bytes. `cover` says how much of the things behind it disappears:
+    /// 0 is perfectly clear, 1 hides everything. Of several panes behind each other the farthest one belongs into `objects` first.
+    pub fn glass_texture(&mut self, [r, g, b]: [u8; 3], cover: f32) -> TextureId {
+        let alpha = (cover.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let pixel = RgbaImage::from_pixel(1, 1, Rgba([r, g, b, alpha]));
+        let mut texture = self.renderer.create_texture("glass", pixel);
+        texture.layer = Layer::Glass;
         self.keep(texture)
     }
 
