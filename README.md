@@ -92,7 +92,7 @@ Unless you explicitly state otherwise, any contribution intentionally submitted 
 - `Smoothing::Dlaa` and `Smoothing::Dlss` smooth the edges with NVIDIA's network, only with the feature `dlss`. `Engine::set_dlss_quality` says how small DLSS draws the 3D picture (`DlssQuality`), and `Game::id` is the number NVIDIA wants for every game. It has a default, so other games don't change
 - `Smoothing::Taa` smooths the edges with the frames before (TAA). For that the engine has to find moving things again: `Object::thing` names the thing an object belongs to (`Thing`, for example `("card", 17)`). Existing `Object` literals need `thing: None`
 - `Engine::set_smoothing` smooths the edges of everything at the table (`Smoothing`: off, or MSAA with 2, 4 or 8 samples per pixel), and `Engine::smoothings` tells which kinds the graphics card can do. It is off until a game turns it on
-- `Light::shadow` lets things throw soft shadows (`Shadow`). `Shadow::NONE`, the default, draws none
+- `Light::shadow` lets things throw soft shadows (`Shadow`). `Shadow::NONE`, the default, draws none. Only the table and what is on it get shadows, so a floor and walls around it cost little time
 - `Engine::set_light` sets one lamp and the light of the room (`Light`), and `Engine::set_shine` says how the lamp mirrors in a texture (`Shine`). Without them images look as they are. The sides of `cuboid` and `rounded_disc` are no longer painted darker; the light does that now
 - `Engine::pictures` holds images on the screen, drawn over the plates and under the labels (`Picture`)
 - `Plate::shades` gives a plate a gradient in its upper and one in its lower half. Existing `Plate` literals need `shades: None`

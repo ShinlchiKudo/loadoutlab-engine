@@ -21,6 +21,7 @@ const SHARP: f32 = 0.0009;  // The narrowest soft edge, in meters,
 const WIDE: f32 = 0.022;    // and the widest one. A block of the map is a bit bigger.
 const CLOSE: f32 = 0.0075;  // How far the dark line reaches where things touch, in meters.
 const GAP: f32 = 0.00016;   // Smaller steps don't count, or a surface would shadow itself.
+const LOWEST: f32 = -0.2;   // Shadows are only calculated down to here, in meters. A floor is far below.
 
 
 // Follows the light through a point down to the table. x and y: where it lands there (x and z at the table).
@@ -48,6 +49,11 @@ fn vs_shadow(in: VertexInput) -> ShadowCorner {
     // multiplied by it first: the distance down from the lamp.
     var out: ShadowCorner;
     out.position = vec4<f32>(spot, 1.0) * (frame.lamp.y - place.y);
+    // A floor would fill the whole map and hide nothing from the lamp. Behind the end of the map
+    // it isn't drawn.
+    if place.y < LOWEST {
+        out.position = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+    }
     out.uv = in.uv;
     return out; 
 }
@@ -96,6 +102,11 @@ fn seed(index: i32, count: i32) -> vec2<f32> {
 
 // x: how much of the lamp is hidden from place, y: how much stands close around ti. 0 nothing, 1 everything.
 fn hidden(place: vec3<f32>, normal: vec3<f32>,) -> vec2<f32> {
+    // The map only knows the table. A floor or a wall around it needs no shadow.
+    let beside = abs((place.xz - frame.area.xy) / frame.area.zw - 0.5);
+    if place.y < LOWEST || max(beside.x, beside.y) > 0.5 {
+        return vec2<f32>(0.0);
+    }
     let here = landing(place);
     let towards = dot(normal, frame.lamp.xyz - place);
     if frame.shadow.x <= 0.0 || towards <= 0.0 || top_around(here.xy) <= here.z + GAP {
