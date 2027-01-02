@@ -4,6 +4,7 @@
 //! game's objects, plates, pictures and labels every frame and tells the game which keys were pressed
 //! and where the player clicked.
 
+mod arm;
 mod camera;
 #[cfg(feature = "dlss")]
 mod dlss;
@@ -49,6 +50,7 @@ use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle};
 use winit::window::{Window, WindowAttributes, WindowId};
 
+pub use arm::bend_arm;
 pub use engine::Engine;
 pub use font::FontId;
 pub use input::Key;
