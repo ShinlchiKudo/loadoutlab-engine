@@ -37,6 +37,9 @@ impl Default for Light {
 /// How things throw shadows, a part of `Light`. Only the table and what is on it get shadows: beside
 /// the part between `corner` and `size`, and more than 20 cm below the table, there are none. So a room
 /// around the table costs little time.
+///
+/// Things throw a shadow up to four fifths of the way to the lamp. The higher they are, the farther away it
+/// lands: a surface gets shadows only if the light through it would land inside the part, too.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shadow {
     pub strength: f32,  // How much of the lamp's light a shadow takes away: 0 is no Shadow, 1 takes everything.

@@ -22,7 +22,20 @@ const WIDE: f32 = 0.022;    // and the widest one. A block of the map is a bit b
 const CLOSE: f32 = 0.0075;  // How far the dark line reaches where things touch, in meters.
 const GAP: f32 = 0.00016;   // Smaller steps don't count, or a surface would shadow itself.
 const LOWEST: f32 = -0.2;   // Shadows are only calculated down to here, in meters. A floor is far below.
+const HIGHEST: f32 = 4.0;   // The map ends at this height in the measure of `landing`: four fifths of the way up to the lamp.
 
+
+// The map holds numbers from 0 to 1, so the heights of `landing` have to fit in between: 0 is `HIGHEST`, and
+// 1 is infinitely far below the table. It must stay a straight line, because between two corners the
+// graphics card only draws straight lines.
+fn depth_of(height: f32) -> f32 {
+    return (HIGHEST - height) / (HIGHEST + 1.0);
+}
+
+// The same backwards.
+fn height_of(depth: f32) -> f32 {
+    return HIGHEST - (HIGHEST + 1.0) * depth;
+}
 
 // Follows the light through a point down to the table. x and y: where it lands there (x and z at the table).
 // z: how high the point is for the lamp; 0 is the table, 1 ia half way up to lamp.
@@ -43,7 +56,7 @@ fn vs_shadow(in: VertexInput) -> ShadowCorner {
     let place = vec4<f32>(in.position, 1.0) * object.transform;
     let point = landing(place);
     let at = (point.xy - frame.area.xy) / frame.area.zw;    // From 0 to 1 across the map.
-    let spot = vec3<f32>(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, 0.5 - 0.5 * point.z);
+    let spot = vec3<f32>(at.x * 2.0 - 1.0, 1.0 - at.y * 2.0, depth_of(point.z));
 
     // Things close to the lamo look bigger. The graphics card divides by the fourth number, so everything is
     // multiplied by it first: the distance down from the lamp.
@@ -71,13 +84,13 @@ fn fs_shadow(in: ShadowCorner) {
 fn height_at(at: vec2<f32>) -> f32 {
     let size = vec2<f32>(textureDimensions(heights));
     let pixel = clamp((at - frame.area.xy) / frame.area.zw * size, vec2<f32>(0.0), size - 1.0);
-    return 1.0 - 2.0 * textureLoad(heights, vec2<i32>(pixel), 0);
+    return height_of(textureLoad(heights, vec2<i32>(pixel), 0));
 }
 
 // How much of this place of the map is higher than `height`: 0 is nothing, 1 is everything.
 fn higher_than(height: f32, at: vec2<f32>) -> f32 {
     let uv = (at - frame.area.xy) / frame.area.zw;
-    return 1.0 - textureSampleCompareLevel(heights, compare, uv, 0.5 - 0.5 * height);
+    return 1.0 - textureSampleCompareLevel(heights, compare, uv, depth_of(height));
 }
 
 // The highest thing in the block of this place and in eight blocks around it.
@@ -88,7 +101,7 @@ fn top_around(at: vec2<f32>) -> f32 {
     for (var y = -1; y <= 1; y++) {
         for (var x = -1; x <= 1; x++) {
             let near = clamp(block + vec2<i32>(x, y), vec2<i32>(0), vec2<i32>(size) - 1);
-            top = max(top, textureLoad(tops, near, 0).r);
+            top = max(top, height_of(textureLoad(tops, near, 0).r));
         }
     }
     return top;
@@ -108,6 +121,11 @@ fn hidden(place: vec3<f32>, normal: vec3<f32>,) -> vec2<f32> {
         return vec2<f32>(0.0);
     }
     let here = landing(place);
+    // High things throw their shadow far away. Where it lands beside the map, nothing is known about it.
+    let lands = abs((here.xy - frame.area.xy) / frame.area.zw - 0.5);
+    if max(lands.x, lands.y) > 0.5 {
+        return vec2<f32>(0.0);
+    }
     let towards = dot(normal, frame.lamp.xyz - place);
     if frame.shadow.x <= 0.0 || towards <= 0.0 || top_around(here.xy) <= here.z + GAP {
         return vec2<f32>(0.0);
@@ -149,5 +167,8 @@ fn hidden(place: vec3<f32>, normal: vec3<f32>,) -> vec2<f32> {
         let step = turn * seed(i, NEAR) * CLOSE;
         close += higher_than(here.z + max(dot(slope, step), 0.0) + gap, here.xy + step);
     }
-    return vec2<f32>(dark / f32(MANY), close / f32(NEAR));
+    // A surface that turns away from the lamp has no shadow at all (see above). The dark line must get weaker
+    // on the way there, or a round thing would have a hard edge. What lies flat keeps all of it.
+    let turned = smoothstep(0.0, 0.5, towards / distance(frame.lamp.xyz, place));
+    return vec2<f32>(dark / f32(MANY), turned * close / f32(NEAR));
 }

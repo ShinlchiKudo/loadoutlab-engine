@@ -98,10 +98,17 @@ impl ShadowMap {
             multiview_mask: None,
             cache: None,
         });
+        let plain = device.create_sampler(&wgpu::SamplerDescriptor::default());
         let tops_input = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("shadow map for the coarse one"),
             layout: &tops_pipeline.get_bind_group_layout(0),
-            entries: &[entry(0, &heights)],
+            entries: &[
+                entry(0, &heights),
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&plain),
+                },
+            ],
         });
 
         // Reads four neighboring heights at once and says how many of them are lower.

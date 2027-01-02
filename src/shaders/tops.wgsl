@@ -6,6 +6,10 @@ const BLOCK: i32 = 32;  // Pixels per block and side, the same as `BLOCK` in sha
 @group(0) @binding(0)
 var heights: texture_depth_2d;
 
+// Reads four neighboring heights at once. One by one this map takes so long that weak computers stutter.
+@group(0) @binding(1)
+var plain: sampler;
+
 // One tiangle that is bigger than the map: ths corners lie at (-1, -1), (3, -1) and (-1, 3).
 @vertex
 fn vs_tops(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
@@ -16,13 +20,17 @@ fn vs_tops(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
 
 @fragment
 fn fs_tops(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
-    let first = vec2<i32>(position.xy) * BLOCK;
+    let first = floor(position.xy) * f32(BLOCK);
+    let size = vec2<f32>(textureDimensions(heights));
     // The nearest something is to the lamp, the smaller its numbe in the depth buffer.
-    var nearest = 1.0;
-    for (var y = 0; y < BLOCK; y++) {
-        for (var x = 0; x < BLOCK; x++) {
-            nearest = min(nearest, textureLoad(heights, first + vec2<i32>(x, y), 0));
+    var nearest = vec4<f32>(1.0);
+    for (var y = 1; y < BLOCK; y += 2) {
+        for (var x = 1; x < BLOCK; x += 2) {
+            // The place where the four pixels meet.
+            let middle = (first + vec2<f32>(f32(x), f32(y))) / size;
+            nearest = min(nearest, textureGather(heights, plain, middle));
         }
     }
-    return vec4<f32>(1.0 - 2.0 * nearest);  // The same measure as `landing` in shadow.wgsl.
+    // `height_of` in shadow.wgsl makes a height out of it.
+    return vec4<f32>(min(min(nearest.x, nearest.y), min(nearest.z, nearest.w)));
 }
